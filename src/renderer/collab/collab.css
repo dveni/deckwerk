@@ -437,4 +437,4 @@ button.bar-person:focus-visible { outline: 2px solid var(--accent); outline-offs
  * offers nothing that edits.
  */
 html[data-read-only-copy] #side { opacity: .4; }
-html[data-read-only-copy] .rail-actions { display: none; }
+html[data-read-only-copy] :is(.rail-actions, .rail-delete-header) { display: none; }

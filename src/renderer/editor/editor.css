@@ -230,6 +230,7 @@ body.welcome-mode .deck-only { display: none; }
 #rail {
   width: var(--rail-width, 220px);
   border-right: 1px solid var(--line);
+  scroll-padding-top: 40px;
 }
 #side {
   width: var(--sidebar-width, 320px);
@@ -328,6 +329,20 @@ body.panel-resizing iframe { pointer-events: none; }
   flex-wrap: wrap;
   gap: 6px;
   padding: 10px;
+}
+
+.rail-delete-header {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  flex: none;
+  min-height: 40px;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  padding: 4px 12px;
+  border-bottom: 1px solid var(--line);
+  background: var(--panel);
 }
 
 /* --- canvas --- */

@@ -186,13 +186,21 @@ export class SlideRail {
   onSlideActivate?: (slideIndex: number) => void;
   /** The shell's status bar: what a slide command just did. */
   onStatus?: (message: string) => void;
-  /** A keyboard deletion waiting on its confirmation dialog. */
+  private readonly deleteHeader?: HTMLElement;
+  private readonly deleteButton?: HTMLButtonElement;
+  /** A slide deletion waiting on its confirmation dialog. */
   private confirmingDelete = false;
 
   constructor(host: HTMLElement, store: EditorStore, options: SlideRailOptions = {}) {
     this.host = host;
     this.store = store;
     this.readOnly = options.readOnly === true;
+    if (!this.readOnly) {
+      this.deleteHeader = document.createElement('div');
+      this.deleteHeader.className = 'rail-delete-header';
+      this.deleteButton = railButton('Delete slide', () => void this.requestSlideDeletion());
+      this.deleteHeader.append(this.deleteButton);
+    }
     if (typeof ResizeObserver !== 'undefined') {
       this.thumbResizeObserver = new ResizeObserver((entries) => {
         for (const entry of entries) this.scaleThumb(entry.target as HTMLElement);
@@ -417,6 +425,10 @@ export class SlideRail {
       if (!live.has(key)) this.rowCache.delete(key);
     }
     const children: HTMLElement[] = [];
+    if (this.deleteHeader && this.deleteButton) {
+      this.deleteButton.disabled = deck.slides.length <= 1;
+      children.push(this.deleteHeader);
+    }
 
     // Group consecutive hidden slides: runs of 2+ collapse to one placeholder
     // unless expanded. A run holding the active slide normally stays expanded;
@@ -460,7 +472,6 @@ export class SlideRail {
         deck.slides[slideIndex]?.skipped ? 'Show' : 'Hide',
         () => this.toggleHidden(),
       ),
-      railButton('Delete', () => this.deleteSlide()),
     );
     const active = children.findIndex(node => node.matches(`.rail-item[data-index="${slideIndex}"]`));
     if (active >= 0) children.splice(active + 1, 0, actions);
@@ -927,7 +938,7 @@ export class SlideRail {
       commentMenuItem(slide, () => this.rowBySlideId.get(slide.id)?.getBoundingClientRect()
         ?? new DOMRect(ev.clientX, ev.clientY, 0, 0), (anchor, compose) => this.openComments(slide.id, anchor, compose)),
       'separator',
-      { label: 'Delete', action: () => this.deleteSlide() },
+      { label: 'Delete…', action: () => void this.requestSlideDeletion() },
     ];
 
     const menu = document.createElement('div');
@@ -973,11 +984,18 @@ export class SlideRail {
     this.host.tabIndex = 0;
     this.host.addEventListener('keydown', (e) => {
       if (this.readOnly && (e.key === 'Enter' || e.key === 'Backspace' || e.key === 'Delete')) return;
+      if (e.key === 'Enter' && e.target === this.deleteButton) {
+        // This button keeps native keyboard activation, rather than Return's
+        // usual slide-rail shortcut for inserting a slide.
+        e.stopPropagation();
+        if (e.repeat) e.preventDefault();
+        return;
+      }
       if (e.key === 'Enter') {
         // Suppress the focused button's synthetic click: Return inserts once.
         e.preventDefault();
         e.stopPropagation();
-        this.addSlide();
+        if (!e.repeat) this.addSlide();
         return;
       }
       if (e.key === 'Backspace' || e.key === 'Delete') {
@@ -1271,12 +1289,18 @@ export class SlideRail {
    * dialog is open cannot widen what is deleted.
    */
   async deleteSlidesFromKeyboard(): Promise<void> {
-    if (this.confirmingDelete) return;
+    await this.requestSlideDeletion(true);
+  }
+
+  private async requestSlideDeletion(fromKeyboard = false): Promise<void> {
+    if (this.confirmingDelete || this.readOnly) return;
+    const documentSession = this.store.documentSession;
     const { deck, slideSelection } = this.store.get();
     const doomed = deck.slides
       .map((slide, index) => ({ slide, index }))
       .filter(({ slide }) => slideSelection.has(slide.id));
-    if (doomed.length <= 1) {
+    if (deck.slides.length <= 1 || doomed.length === 0) return;
+    if (fromKeyboard && doomed.length === 1) {
       this.deleteSlide();
       return;
     }
@@ -1286,13 +1310,14 @@ export class SlideRail {
     this.confirmingDelete = true;
     try {
       const confirmed = await showConfirmDialog({
-        title: `Delete ${count} slides?`,
-        description: `Slides ${numbers} are selected. Undo (${undoShortcutLabel()}) brings them back.`,
-        confirmLabel: `Delete ${count} slides`,
+        title: count === 1 ? `Delete slide ${numbers}?` : `Delete ${count} slides?`,
+        description: `${count === 1 ? '' : `Slides ${numbers} are selected. `}Undo (${undoShortcutLabel()}) brings ${count === 1 ? 'it' : 'them'} back.`,
+        confirmLabel: count === 1 ? 'Delete slide' : `Delete ${count} slides`,
         destructive: true,
+        initialFocus: fromKeyboard ? 'confirm' : 'cancel',
         returnFocus: this.host,
       });
-      if (confirmed) this.deleteSlide({ ids });
+      if (confirmed && this.store.documentSession === documentSession) this.deleteSlide({ ids });
     } finally {
       this.confirmingDelete = false;
     }
@@ -1311,8 +1336,9 @@ function blankSlide(): Slide {
   };
 }
 
-function railButton(label: string, onClick: () => void): HTMLElement {
+function railButton(label: string, onClick: () => void): HTMLButtonElement {
   const b = document.createElement('button');
+  b.type = 'button';
   b.textContent = label;
   b.addEventListener('click', onClick);
   return b;

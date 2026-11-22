@@ -410,15 +410,102 @@ describe('deleting slides from the rail', () => {
     expect(store.get().deck.slides).toHaveLength(3);
   });
 
-  it('deletes the menu\'s explicit selection at once and reports it', () => {
+  it('asks before the Delete button removes a single slide and focuses Cancel', async () => {
+    const { store, host } = setup();
+    pickRow(host.querySelectorAll<HTMLElement>('.rail-item')[1]);
+    const button = [...host.querySelectorAll('button')].find((row) => /^Delete/.test(row.textContent ?? ''))!;
+    button.click();
+    expect(store.get().deck.slides).toHaveLength(2);
+    expect(confirmation()?.querySelector('h2')?.textContent).toBe('Delete slide 2?');
+    expect(document.activeElement?.textContent).toBe('Cancel');
+    await answerConfirmation('Escape');
+    expect(store.get().deck.slides).toHaveLength(2);
+    expect(store.history()).toHaveLength(0);
+    button.click();
+    confirmation()!.querySelector<HTMLButtonElement>('button.danger')!.click();
+    await settle();
+    expect(store.get().deck.slides).toHaveLength(1);
+    expect(store.history()[0].label).toBe('Delete slide');
+  });
+
+  it('ignores held Enter after the Delete button opens the dialog', async () => {
+    const { store, host } = setup();
+    const button = host.querySelector<HTMLButtonElement>('.rail-delete-header button')!;
+    button.focus();
+    button.click();
+    for (let i = 0; i < 3; i++) {
+      document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, repeat: true }));
+    }
+    expect(document.activeElement?.textContent).toBe('Cancel');
+    expect(store.get().deck.slides).toHaveLength(2);
+    await answerConfirmation('Escape');
+    host.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, repeat: true }));
+    expect(store.get().deck.slides).toHaveLength(2);
+  });
+
+  it.each(['button', 'keyboard'] as const)('gives Escape to the %s confirmation before the design preview capture shortcut', async (source) => {
+    const { store, host } = setup();
+    const backgroundEscape = vi.fn();
+    const capture = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      backgroundEscape();
+      event.stopPropagation();
+    };
+    document.addEventListener('keydown', capture, true);
+    try {
+      if (source === 'button') host.querySelector<HTMLButtonElement>('.rail-delete-header button')!.click();
+      else {
+        const rows = host.querySelectorAll<HTMLElement>('.rail-item');
+        pickRow(rows[0]);
+        pickRow(rows[1], true);
+        host.dispatchEvent(new KeyboardEvent('keydown', { key: 'Delete', bubbles: true }));
+      }
+      await answerConfirmation('Escape');
+      expect(confirmation()).toBeNull();
+      expect(backgroundEscape).not.toHaveBeenCalled();
+      expect(store.get().deck.slides).toHaveLength(2);
+    } finally {
+      document.removeEventListener('keydown', capture, true);
+    }
+  });
+
+  it('never deletes from a replacement document with the same slide IDs', async () => {
+    const { store, host } = setup();
+    host.querySelector<HTMLButtonElement>('.rail-delete-header button')!.click();
+    const copy = structuredClone(store.get().deck);
+    store.load(copy, '/tmp/copied-deck');
+    confirmation()?.querySelector<HTMLButtonElement>('button.danger')?.click();
+    await settle();
+    expect(store.get().deck.slides).toHaveLength(2);
+    expect(store.history()).toHaveLength(0);
+  });
+
+  it('keeps the same Delete button above the thumbnails instead of following the selected row', () => {
+    const { host } = setup();
+    const button = host.firstElementChild?.querySelector('button');
+    expect(button?.textContent).toBe('Delete slide');
+    pickRow(host.querySelectorAll<HTMLElement>('.rail-item')[1]);
+    expect(host.firstElementChild?.querySelector('button')).toBe(button);
+    expect([...host.querySelectorAll('.rail-actions button')].map((row) => row.textContent))
+      .toEqual(['+ Slide', 'Duplicate', 'Hide']);
+  });
+
+  it('confirms the context menu selection without retargeting if the selection changes', async () => {
     const { store, host, rail } = setup();
     push(store, 'slide-3');
     const messages: string[] = [];
     rail.onStatus = (message) => messages.push(message);
-    pickRow(host.querySelectorAll<HTMLElement>('.rail-item')[0]);
-    pickRow(host.querySelectorAll<HTMLElement>('.rail-item')[1], true);
-    rail.deleteSlide();
-    expect(confirmation()).toBeNull();
+    const rows = host.querySelectorAll<HTMLElement>('.rail-item');
+    pickRow(rows[0]);
+    pickRow(rows[1], true);
+    rows[1].dispatchEvent(new MouseEvent('contextmenu', { bubbles: true }));
+    [...document.querySelectorAll<HTMLButtonElement>('#ctx-menu button')]
+      .find((button) => /^Delete/.test(button.textContent ?? ''))!.click();
+    expect(store.get().deck.slides).toHaveLength(3);
+    expect(confirmation()?.querySelector('h2')?.textContent).toBe('Delete 2 slides?');
+    store.selectSlide(2);
+    confirmation()!.querySelector<HTMLButtonElement>('button.danger')!.click();
+    await settle();
     expect(store.get().deck.slides.map((slide) => slide.id)).toEqual(['slide-3']);
     expect(messages).toEqual([expect.stringMatching(/^Deleted slides 1–2\. Undo/)]);
   });

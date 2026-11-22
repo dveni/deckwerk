@@ -236,12 +236,18 @@ export class EditorStore {
     for (const fn of this.historyListeners) fn();
   }
 
+  private documentGeneration = 0;
+
+  /** Identifies a loaded document even when it shares slide IDs with a copy. */
+  get documentSession(): number { return this.documentGeneration; }
+
   /** Replace the deck wholesale and hydrate its independently persisted history. */
   load(
     deck: Deck,
     dir: string,
     opts: { keepView?: boolean; history?: DeckHistoryDocument } = {},
   ): void {
+    this.documentGeneration += 1;
     this.undoStack = [];
     this.redoStack = [];
     const persisted = opts.history;
@@ -293,6 +299,7 @@ export class EditorStore {
    * edits therefore behave like ordinary, reversible editor actions.
    */
   replaceExternal(deck: Deck, dir: string): void {
+    if (dir !== this.state.dir) this.documentGeneration += 1;
     const anchor = this.cursorAnchor();
     // A disk reload is a new synchronization baseline, not an authored edit.
     // Keeping pre-reload undo entries would make Command-Z silently restore

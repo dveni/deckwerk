@@ -128,3 +128,30 @@ describe.skipIf(!electronBinary)('deleting slides from the rail with the keyboar
 describe.skipIf(electronBinary)('slide rail delete (skipped)', () => {
   it('needs Electron', () => expect(electronBinary).toBe(''));
 });
+
+it.skipIf(!electronBinary)('keeps the Delete button pinned and opens a cancel-first confirmation', { timeout: 120_000 }, async () => {
+  await fourSlides();
+  await session.clickRail(1);
+  const button = '.rail-delete-header button';
+  const initial = await session.boxOf(button);
+  const scrollTop = await session.cdp.evaluate<number>(`(() => {
+    const rail = document.getElementById('rail');
+    rail.style.maxHeight = '180px';
+    rail.scrollTop = 120;
+    return rail.scrollTop;
+  })()`);
+  try {
+    expect(scrollTop).toBeGreaterThan(0);
+    expect((await session.boxOf(button)).top).toBe(initial.top);
+    await session.cdp.click(button);
+    expect(await dialog()).toEqual({ title: 'Delete slide 2?', focus: 'Cancel' });
+    await session.key('Enter', 13);
+    await eventually(dialog, 'Enter did not cancel the confirmation', value => value === null);
+    expect(await slideIds()).toEqual(['slide-1', 'slide-2', 'slide-3', 'slide-4']);
+    await session.cdp.click(button);
+    await session.cdp.click('.workflow-dialog button.danger');
+    await eventually(slideIds, 'confirmation did not delete the selected slide', ids => ids.join() === 'slide-1,slide-3,slide-4');
+  } finally {
+    await session.cdp.evaluate('document.getElementById("rail").style.removeProperty("max-height")');
+  }
+});

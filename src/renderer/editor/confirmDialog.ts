@@ -5,7 +5,7 @@
  *
  * Return confirms and Escape cancels wherever focus is inside the dialog;
  * Return on the focused Cancel button cancels, as a button press would. The
- * confirm button starts focused. A click on the backdrop cancels. Focus goes
+ * confirm button starts focused by default. A click on the backdrop cancels. Focus goes
  * back to `returnFocus` (by default whatever had it when the dialog opened)
  * when the dialog closes either way.
  */
@@ -15,6 +15,7 @@ export interface ConfirmDialogOptions {
   confirmLabel: string;
   /** `null` leaves only the confirm button: a message to acknowledge, not a question. */
   cancelLabel?: string | null;
+  initialFocus?: 'confirm' | 'cancel';
   /** Things the action touches, each named on its own line in a scrolling list. */
   items?: string[];
   /** Paint the confirm button as destructive (`button.danger`). */
@@ -60,13 +61,23 @@ export function showConfirmDialog(options: ConfirmDialogOptions): Promise<boolea
     if (options.cancelLabel === null) actions.append(confirm);
     else actions.append(cancel, confirm);
 
+    const cancelFirst = options.initialFocus === 'cancel' && options.cancelLabel !== null;
     let finished = false;
     const finish = (confirmed: boolean): void => {
       if (finished) return;
       finished = true;
+      window.removeEventListener('keydown', captureEscape, true);
       overlay.remove();
       if (returnFocus?.isConnected) returnFocus.focus();
       resolve(confirmed);
+    };
+    const captureEscape = (event: KeyboardEvent): void => {
+      // Give the foreground confirmation first refusal before document-level
+      // capture shortcuts (e.g. Design preview). Ignore keys outside it.
+      if (event.key !== 'Escape' || !(event.target instanceof Node) || !overlay.contains(event.target)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      finish(false);
     };
     cancel.addEventListener('click', () => finish(false));
     confirm.addEventListener('click', () => finish(true));
@@ -74,16 +85,16 @@ export function showConfirmDialog(options: ConfirmDialogOptions): Promise<boolea
       if (event.target === overlay) finish(false);
     });
     overlay.addEventListener('keydown', (event) => {
-      if (event.key === 'Escape') {
+      if (event.key === 'Tab' && cancelFirst) {
         event.preventDefault();
         event.stopPropagation();
-        finish(false);
+        (event.target === cancel ? confirm : cancel).focus();
         return;
       }
       if (event.key === 'Enter' && !event.isComposing) {
         event.preventDefault();
         event.stopPropagation();
-        finish(event.target !== cancel);
+        if (!event.repeat || !cancelFirst) finish(event.target !== cancel);
         return;
       }
       // Nothing else typed here may reach the shortcuts behind the dialog:
@@ -106,6 +117,7 @@ export function showConfirmDialog(options: ConfirmDialogOptions): Promise<boolea
     dialog.append(actions);
     overlay.appendChild(dialog);
     document.body.appendChild(overlay);
-    confirm.focus();
+    window.addEventListener('keydown', captureEscape, true);
+    (cancelFirst ? cancel : confirm).focus();
   });
 }
