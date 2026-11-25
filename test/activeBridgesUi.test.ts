@@ -14,3 +14,27 @@ it('renders registered bridges and separate participant counts with safe links a
   expect(host.querySelector('unsafe')).toBeNull();
   stop(); vi.unstubAllGlobals();
 });
+
+it('preserves keyboard focus on a Stop control across polls and uses the heading when it disappears', async () => {
+  vi.useFakeTimers();
+  const host = document.createElement('section'); document.body.replaceChildren(host);
+  let visible = true;
+  vi.stubGlobal('fetch', async () => ({ ok: true, json: async () => ({
+    stopConsole: 'http://127.0.0.1:5802/', bridges: visible ? [{ stopId: 'one', title: 'Fixture', deckId: 'fixture' }] : [], participants: [],
+  }) }));
+  const stop = mountActiveBridges(host);
+  try {
+    await vi.advanceTimersByTimeAsync(0);
+    const link = host.querySelector<HTMLAnchorElement>('[aria-label="Stop bridge for Fixture"]')!;
+    expect(link.href).toBe('http://127.0.0.1:5802/#one');
+    expect(link.relList.contains('noopener')).toBe(true);
+    expect(link.target).toBe('_blank');
+    expect(host.querySelector('input')).toBeNull();
+    link.focus();
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(document.activeElement?.getAttribute('aria-label')).toBe('Stop bridge for Fixture');
+    visible = false;
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(document.activeElement).toBe(host.querySelector('h3'));
+  } finally { stop(); vi.unstubAllGlobals(); vi.useRealTimers(); }
+});

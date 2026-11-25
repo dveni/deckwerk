@@ -71,6 +71,7 @@ export const ClientHelloSchema = z.object({
     id: z.string().uuid(),
     host: z.string().min(1).max(255).regex(/^[^\x00-\x1f\x7f]+$/),
     mirrorPath: z.string().min(1).max(2048).regex(/^[^\x00-\x1f\x7f]+$/),
+    supportsStop: z.literal(true).optional(),
   }).optional(),
   /** Sent by a presentation surface; see PresenceState.presenting. */
   presenting: z.boolean().optional(),
@@ -368,6 +369,7 @@ export const COLLAB_CLOSE = {
   noSuchDeck: 4404,
   /** The deck was renamed; a `deckMoved` message preceded this close. */
   moved: 4301,
+  bridgeStopped: 4302,
 } as const;
 
 export type ServerMessage = z.infer<typeof ServerMessageSchema>;

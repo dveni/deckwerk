@@ -152,6 +152,8 @@ export interface AgentBridge {
   readonly target: SessionTarget;
   /** Resolves once the deck is mirrored and the file bridge is live. */
   ready: Promise<void>;
+  /** Resolves after the mirror watchers and socket have shut down. */
+  stopped: Promise<void>;
   /** Route diagnostics to the log file instead of stderr (an agent has the terminal). */
   quiet(): void;
   close(): Promise<void>;
@@ -192,6 +194,8 @@ export function connectAgentBridge(options: ConnectOptions): AgentBridge {
   const fetchImpl = options.fetch ?? fetch;
   const name = options.name?.trim() || `${userInfo().username}'s agent`;
   const sessionId = randomUUID();
+  let finishStop!: () => void;
+  const stopped = new Promise<void>(resolve => { finishStop = resolve; });
   const paths = agentRuntimePaths(dir);
   const editDir = join(dir, EDIT_DIR);
   let quiet = Boolean(options.quiet);
@@ -709,6 +713,7 @@ export function connectAgentBridge(options: ConnectOptions): AgentBridge {
   /* --- local edits the agent makes ------------------------------------------- */
 
   function debounceLocal(key: string, ms: number, action: () => Promise<void>): void {
+    if (closed) return;
     const previous = localTimers.get(key);
     if (previous) clearTimeout(previous);
     localTimers.set(key, setTimeout(() => {
@@ -755,7 +760,7 @@ export function connectAgentBridge(options: ConnectOptions): AgentBridge {
   }
 
   async function onLocalAsset(fileName: string): Promise<void> {
-    if (knownAssets.has(fileName) || fileName.startsWith('.') || fileName.endsWith('.tmp')) return;
+    if (closed || knownAssets.has(fileName) || fileName.startsWith('.') || fileName.endsWith('.tmp')) return;
     const path = join(dir, 'assets', fileName);
     let info;
     try {
@@ -771,11 +776,15 @@ export function connectAgentBridge(options: ConnectOptions): AgentBridge {
       debounceLocal(`asset:${fileName}`, LOCAL_CHANGE_DEBOUNCE_MS, () => onLocalAsset(fileName));
       return;
     }
+    const body = await readFile(path);
+    // A read already underway is not a submitted upload. Recheck after
+    // the last await so a terminal stop cannot start a new server write.
+    if (closed || knownAssets.has(fileName)) return;
     knownAssets.add(fileName);
     const response = await fetchImpl(apiUrl('/api/agent-mirror/file', { path: `assets/${fileName}` }), {
       method: 'PUT',
       headers: BRIDGE_HEADERS,
-      body: await readFile(path),
+      body,
     });
     if (!response.ok) {
       knownAssets.delete(fileName);
@@ -807,6 +816,10 @@ export function connectAgentBridge(options: ConnectOptions): AgentBridge {
     const finish = async (result: SyncResponse): Promise<void> => {
       if (request) await atomicJson(request.resultPath, result);
     };
+    if (closed) {
+      await finish({ status: 'error', error: 'The bridge is stopping; this file was not submitted.' });
+      return;
+    }
     if (!shadow) {
       await finish({ status: 'error', error: 'The session is not connected yet' });
       return;
@@ -844,6 +857,10 @@ export function connectAgentBridge(options: ConnectOptions): AgentBridge {
         return;
       }
       await finish({ ...(previous?.result ?? { status: 'applied', applied: false }), idempotent: true } as SyncResponse);
+      return;
+    }
+    if (closed) {
+      await finish({ status: 'error', error: 'The bridge is stopping; this file was not submitted.' });
       return;
     }
     report(`compiling ${file}…`, { busy: true });
@@ -1024,7 +1041,7 @@ export function connectAgentBridge(options: ConnectOptions): AgentBridge {
     ws.addEventListener('open', () => {
       reconnectDelay = RECONNECT_MIN_MS;
       send({ kind: 'hello', version: COLLAB_PROTOCOL_VERSION, name, agentFor: target.participantId,
-        filesystemBridge: { id: sessionId, host: hostname(), mirrorPath: dir } });
+        filesystemBridge: { id: sessionId, host: hostname(), mirrorPath: dir, supportsStop: true } });
     });
     ws.addEventListener('message', (event) => {
       let parsed: ServerMessage;
@@ -1049,6 +1066,15 @@ export function connectAgentBridge(options: ConnectOptions): AgentBridge {
         pending.delete(id);
       }
       if (closed) return;
+      if (event.code === COLLAB_CLOSE.bridgeStopped) {
+        log('Stopped from the Bridges dashboard. Local files are kept.');
+        if (!readySettled) {
+          readySettled = true;
+          failReady(new Error('The bridge was stopped before initialization finished.'));
+        }
+        void close().catch(error => log(`Bridge shutdown: ${message(error)}`));
+        return;
+      }
       if (event.code === COLLAB_CLOSE.noSuchDeck) {
         const why = `The deck "${target.deckId}" no longer exists on ${target.origin} — it may have been `
           + 'renamed or deleted. Copy the command from the Agent panel again to connect to it.';
@@ -1190,19 +1216,30 @@ export function connectAgentBridge(options: ConnectOptions): AgentBridge {
     }
   }
 
-  async function close(): Promise<void> {
-    if (closed) return;
+  let closeDone: Promise<void> | undefined;
+  function close(): Promise<void> {
+    if (closeDone) return closeDone;
     closed = true;
+    // Both a terminal close frame and a local interrupt may request shutdown.
+    // A second caller must not let the launcher exit before the first drains.
+    closeDone = Promise.resolve().then(drainAndClose).finally(finishStop);
+    return closeDone;
+  }
+
+  async function drainAndClose(): Promise<void> {
     if (reconnectTimer) clearTimeout(reconnectTimer);
-    if (persistTimer) {
-      clearTimeout(persistTimer);
-      persistTimer = null;
-      await persistDeck();
-    }
     for (const timer of localTimers.values()) clearTimeout(timer);
     localTimers.clear();
     for (const watcher of watchers) watcher.close();
     watchers.length = 0;
+    // The WebSocket and the HTML save are separate requests. A committed
+    // save must finish writing its returned IDs to disk before the CLI exits.
+    await Promise.allSettled(htmlQueues.values());
+    if (persistTimer) {
+      clearTimeout(persistTimer);
+      persistTimer = null;
+      await persistDeck().catch(error => log(`Could not persist mirror during shutdown: ${message(error)}`));
+    }
     await contextWrite.catch(() => undefined);
     try {
       const previous = JSON.parse(await readFile(paths.context, 'utf8')) as AgentContext;
@@ -1243,6 +1280,7 @@ export function connectAgentBridge(options: ConnectOptions): AgentBridge {
     dir,
     target,
     ready,
+    stopped,
     quiet: () => { quiet = true; },
     close,
   };
@@ -1271,7 +1309,7 @@ export async function runConnectCommand(options: ConnectCommandOptions): Promise
   const command = typeof options.agent === 'string' ? options.agent : null;
   if (!command) {
     io.err('Bridge running. Point your existing agent at that folder; Ctrl-C here disconnects.');
-    await waitForStop(options.signal);
+    await waitForStop(options.signal, bridge.stopped);
     await bridge.close();
     return 0;
   }
@@ -1302,7 +1340,7 @@ export async function runConnectCommand(options: ConnectCommandOptions): Promise
   return code;
 }
 
-function waitForStop(signal?: AbortSignal): Promise<void> {
+function waitForStop(signal: AbortSignal | undefined, stopped: Promise<void>): Promise<void> {
   return new Promise((resolvePromise) => {
     if (signal?.aborted) return resolvePromise();
     // Ctrl-C ends the bridge through `done`, which closes it properly; the
@@ -1312,11 +1350,13 @@ function waitForStop(signal?: AbortSignal): Promise<void> {
       release();
       process.off('SIGINT', done);
       process.off('SIGTERM', done);
+      signal?.removeEventListener('abort', done);
       resolvePromise();
     };
     signal?.addEventListener('abort', done, { once: true });
     process.on('SIGINT', done);
     process.on('SIGTERM', done);
+    void stopped.then(done);
   });
 }
 

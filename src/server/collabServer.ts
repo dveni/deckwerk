@@ -50,6 +50,7 @@ import {
   type ChatRef,
 } from '../shared/chat.js';
 import { CollabSession } from './collabSession.js';
+import { bridgeOperatorListener, type BridgeOperatorOptions } from './bridgeOperator.js';
 import { HISTORY_FILES, type EditAuthor } from '../shared/editHistory.js';
 import { readZip, writeZip, type ZipEntry, type ZipFile } from './zip.js';
 import {
@@ -194,7 +195,7 @@ interface Peer {
   canComment: boolean;
   /** Set when this peer is a local agent bridge: whose agent it is. */
   agentFor: string | null;
-  filesystemBridge?: { id: string; host: string; mirrorPath: string };
+  filesystemBridge?: { id: string; host: string; mirrorPath: string; supportsStop?: true };
   connectedAt?: string;
   lastSeenAt?: string;
 }
@@ -361,6 +362,8 @@ export interface CollabServerOptions {
    * access.json sidecar, and the named admin sees everything.
    */
   accessControl?: AccessControlConfig;
+  /** Optional separate control plane for standalone (no access control) deployments. */
+  bridgeOperator?: BridgeOperatorOptions;
   /**
    * Called when the host requests the session end (POST /api/end from
    * loopback in a hosted session). The owner tears the server down; the
@@ -417,6 +420,8 @@ export interface CollabTlsOptions {
 export interface RunningCollabServer {
   urls: string[];
   port: number;
+  bridgeOperatorOrigin?: string;
+  bridgeOperatorPort?: number;
   /** The tailnet HTTPS listener's port, when `tls` was given. */
   tlsPort?: number;
   /** Persist every room immediately instead of waiting for its save debounce. */
@@ -427,6 +432,9 @@ export interface RunningCollabServer {
 }
 
 export async function startCollabServer(options: CollabServerOptions): Promise<RunningCollabServer> {
+  if (options.bridgeOperator && options.accessControl) {
+    throw new Error('The standalone bridge operator listener cannot be used with access control.');
+  }
   const rootDir = resolve(options.rootDir);
   const clientDir = options.clientDir;
   const host = options.host ?? '0.0.0.0';
@@ -538,6 +546,20 @@ export async function startCollabServer(options: CollabServerOptions): Promise<R
   // Everyone the server has ever identified, for share-dialog autocomplete.
   const userDirectory = accessControl ? new UserDirectory(join(resolve(options.rootDir), 'users.json')) : null;
   const rooms = new Map<string, Room>();
+  const operator = options.bridgeOperator ? bridgeOperatorListener(options.bridgeOperator, ids => {
+    const live = new Map<string, { id: string; title: string; stop: () => void }>();
+    for (const room of rooms.values()) {
+      if (room.relocating) continue;
+      for (const [id, peer] of room.peers) {
+        if (!ids.has(id) || !peer.greeted || !peer.agentFor
+            || !peer.filesystemBridge?.supportsStop || peer.socket.readyState !== peer.socket.OPEN) continue;
+        live.set(id, { id, title: room.session.deck.title,
+          stop: () => peer.socket.close(COLLAB_CLOSE.bridgeStopped, 'Stopped from the Bridges dashboard.') });
+      }
+    }
+    return [...ids].flatMap(id => live.get(id) ?? []);
+  }) : undefined;
+  let operatorAddress: Awaited<ReturnType<NonNullable<typeof operator>['listen']>> | undefined;
   const roomsOpening = new Map<string, Promise<Room>>();
   /**
    * Renames in progress, by the id being renamed away from. Anything that
@@ -1592,6 +1614,9 @@ export async function startCollabServer(options: CollabServerOptions): Promise<R
   let unsubscribeSharedAgent: (() => void) | undefined;
 
   const serveRequest = (request: IncomingMessage, response: ServerResponse): void => {
+    // Do not serve deck content on the authority reserved for operator keys,
+    // even if an overlapping reverse-proxy route selects the editor listener.
+    if (operator?.matchesHost(request.headers.host)) return respondJson(response, 421, { error: 'Wrong editor authority.' });
     void handleHttp(request, response).catch((error) => {
       const text = `server error: ${error instanceof Error ? error.message : String(error)}`;
       // Every API client reads `{ error }`; a plain-text body was dropped by
@@ -2064,6 +2089,9 @@ export async function startCollabServer(options: CollabServerOptions): Promise<R
     const deckParam = url.searchParams.get('deck');
     const agentSessionParam = normalizeSharedParticipantId(url.searchParams.get('agentSession'));
 
+    if (path === '/api/bridges/preview' || path === '/api/bridges/stop') {
+      return respondJson(response, 404, { error: 'not found' });
+    }
     if (path.startsWith('/api/agent-mirror/') && request.headers[BRIDGE_HEADER] !== '1') {
       return respondJson(response, 404, { error: 'not found' });
     }
@@ -2489,9 +2517,11 @@ export async function startCollabServer(options: CollabServerOptions): Promise<R
         const peers = [...room.peers.values()].filter(peer => peer.greeted && peer.socket.readyState === 1);
         for (const peer of peers) {
           if (!peer.filesystemBridge || !peer.agentFor) continue;
-          bridges.push({ ...peer.filesystemBridge, deckId: deck.id, title: deck.title,
+          const { id, host, mirrorPath, supportsStop } = peer.filesystemBridge;
+          bridges.push({ id, host, mirrorPath, deckId: deck.id, title: deck.title,
             label: peer.state.name, connectedAt: peer.connectedAt, lastSeenAt: peer.lastSeenAt,
-            status: 'connected', metadataSource: 'client-registration' });
+            status: 'connected', metadataSource: 'client-registration',
+            ...(operatorAddress && supportsStop ? { stopId: peer.state.clientId } : {}) });
         }
         if (peers.length) participants.push({ deckId: deck.id,
           browserParticipants: new Set(peers.filter(p => !p.agentFor && !p.state.presenting).map(p => p.state.participant ?? p.state.clientId)).size,
@@ -2499,7 +2529,8 @@ export async function startCollabServer(options: CollabServerOptions): Promise<R
         });
       }
       response.setHeader('cache-control', 'no-store');
-      respondJson(response, 200, { bridges, participants });
+      respondJson(response, 200, { bridges, participants,
+        ...(operatorAddress ? { stopConsole: `${operatorAddress.origin}/` } : {}) });
       return;
     }
 
@@ -4428,7 +4459,7 @@ export async function startCollabServer(options: CollabServerOptions): Promise<R
   const wss = new WebSocketServer({ noServer: true, perMessageDeflate: { threshold: 1024 } });
   const onUpgrade = (request: IncomingMessage, socket: Duplex, head: Buffer): void => {
     const url = new URL(request.url ?? '/', 'http://localhost');
-    if (url.pathname !== '/ws') {
+    if (url.pathname !== '/ws' || operator?.matchesHost(request.headers.host)) {
       socket.destroy();
       return;
     }
@@ -4760,24 +4791,39 @@ export async function startCollabServer(options: CollabServerOptions): Promise<R
     });
   }
 
-  const port = await new Promise<number>((resolvePromise, reject) => {
-    httpServer.once('error', reject);
-    httpServer.listen(options.port ?? 5800, host, () => {
-      const address = httpServer.address();
-      resolvePromise(typeof address === 'object' && address ? address.port : options.port ?? 5800);
-    });
-  });
-  boundPort = port;
+  let port: number;
   let tlsPort: number | undefined;
-  if (httpsServer && tls) {
-    const server = httpsServer;
-    tlsPort = await new Promise<number>((resolvePromise, reject) => {
-      server.once('error', reject);
-      server.listen(tls.port, tls.host, () => {
-        const address = server.address();
-        resolvePromise(typeof address === 'object' && address ? address.port : tls.port);
+  const closeListener = (server: typeof httpServer | HttpsServer) => new Promise<void>((resolveClosed) => {
+    server.close(() => resolveClosed());
+    server.closeAllConnections();
+  });
+  try {
+    operatorAddress = await operator?.listen();
+    port = await new Promise<number>((resolvePromise, reject) => {
+      httpServer.once('error', reject);
+      httpServer.listen(options.port ?? 5800, host, () => {
+        const address = httpServer.address();
+        resolvePromise(typeof address === 'object' && address ? address.port : options.port ?? 5800);
       });
     });
+    boundPort = port;
+    if (httpsServer && tls) {
+      const server = httpsServer;
+      tlsPort = await new Promise<number>((resolvePromise, reject) => {
+        server.once('error', reject);
+        server.listen(tls.port, tls.host, () => {
+          const address = server.address();
+          resolvePromise(typeof address === 'object' && address ? address.port : tls.port);
+        });
+      });
+    }
+  } catch (error) {
+    if (tlsReload) clearInterval(tlsReload);
+    wss.close();
+    for (const socket of wss.clients) socket.terminate();
+    await Promise.all([httpServer, httpsServer, operator?.server].map(server => server && closeListener(server)));
+    renditions?.stop();
+    throw error;
   }
   unsubscribeSharedAgent = sharedAgent?.subscribe(emitSharedAgentState);
   // TCP can stay half-open after a machine vanishes. Require a WebSocket
@@ -4812,6 +4858,7 @@ export async function startCollabServer(options: CollabServerOptions): Promise<R
 
   return {
     port,
+    ...(operatorAddress ? { bridgeOperatorOrigin: operatorAddress.origin, bridgeOperatorPort: operatorAddress.port } : {}),
     urls: [
       ...reachableUrls(host, port),
       ...(tls ? [`https://${tls.host.includes(':') ? `[${tls.host}]` : tls.host}:${tlsPort}`] : []),
@@ -4824,6 +4871,7 @@ export async function startCollabServer(options: CollabServerOptions): Promise<R
       for (const room of rooms.values()) broadcast(room, { kind: 'ended' });
     },
     close: async () => {
+      const operatorClosed = operator && closeListener(operator.server);
       clearInterval(bridgeHeartbeat);
       renditions?.stop();
       wss.close();
@@ -4861,12 +4909,7 @@ export async function startCollabServer(options: CollabServerOptions): Promise<R
       // and "End collaboration" hung with the shell still on screen. Ending
       // the session means disconnecting everyone, so tear the sockets down.
       if (tlsReload) clearInterval(tlsReload);
-      await Promise.all([httpServer, ...(httpsServer ? [httpsServer] : [])].map((server) => (
-        new Promise<void>((resolvePromise) => {
-          server.close(() => resolvePromise());
-          server.closeAllConnections();
-        })
-      )));
+      await Promise.all([operatorClosed, closeListener(httpServer), httpsServer && closeListener(httpsServer)]);
       for (const room of rooms.values()) await room.session.close();
       sharedAgent?.close();
       await userDirectory?.flush();

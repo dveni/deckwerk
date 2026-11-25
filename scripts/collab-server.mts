@@ -1,4 +1,5 @@
 import { resolve } from 'node:path';
+import { readFile } from 'node:fs/promises';
 import { startCollabServer, defaultClientDir, importerProblems, mediaToolProblems } from '../src/server/collabServer.js';
 import { LocalAgentRegistry } from '../src/server/localAgents.js';
 import { headlessBrowserProblem } from '../src/cli/compileHtml.js';
@@ -20,6 +21,13 @@ import { findShippedTutorial } from '../src/main/tutorial.js';
  * resources/tutorial in this checkout), kept at <decksRootDir>/~tutorial and
  * refreshed when the checkout's tutorial changes, plus "Make my own copy".
  * --no-tutorial leaves it out.
+ *
+ * For standalone deployments only, DECKWERK_BRIDGE_STOP_KEY_FILE and
+ * DECKWERK_BRIDGE_OPERATOR_PORT enable a separate loopback-only listener.
+ * For remote operators, set DECKWERK_BRIDGE_OPERATOR_ORIGIN to a dedicated
+ * HTTPS origin. Route that entire private origin to the loopback listener,
+ * preserving Host; never serve editor, deck, or other content there.
+ * The key file must contain 64 lowercase hex characters.
  *
  * By default every participant can bring their own agent: the browser's
  * Agent… button prints a `slide-agent connect` command that mirrors the deck
@@ -104,6 +112,22 @@ if (accessAdmin && host !== '127.0.0.1' && host !== 'localhost' && host !== '::1
     + 'and front the server with `tailscale serve`; every other interface will refuse all requests.\n',
   );
 }
+const bridgeStopKeyFile = process.env.DECKWERK_BRIDGE_STOP_KEY_FILE;
+const bridgeOperatorPort = process.env.DECKWERK_BRIDGE_OPERATOR_PORT;
+const bridgeOperatorOrigin = process.env.DECKWERK_BRIDGE_OPERATOR_ORIGIN;
+const configureBridgeOperator = bridgeStopKeyFile !== undefined || bridgeOperatorPort !== undefined || bridgeOperatorOrigin !== undefined;
+if (configureBridgeOperator && (!bridgeStopKeyFile || !bridgeOperatorPort || !/^\d+$/.test(bridgeOperatorPort))) {
+  throw new Error('Set both DECKWERK_BRIDGE_STOP_KEY_FILE and a numeric DECKWERK_BRIDGE_OPERATOR_PORT.');
+}
+if (configureBridgeOperator && accessAdmin) {
+  throw new Error('The standalone bridge operator listener cannot be used with access control.');
+}
+const bridgeOperator = bridgeStopKeyFile && bridgeOperatorPort ? {
+  key: (await readFile(bridgeStopKeyFile, 'utf8')).trim(),
+  host: '127.0.0.1',
+  port: Number(bridgeOperatorPort),
+  origin: bridgeOperatorOrigin,
+} : undefined;
 // Refuse to start rather than serve a server that boots healthy and then
 // fails the first import, save or render. Under systemd the deploy health
 // check then fails and rolls back, and the journal says what is missing.
@@ -128,6 +152,7 @@ const server = await startCollabServer({
   port,
   host,
   localAgents,
+  bridgeOperator,
   accessControl: accessAdmin ? { admin: accessAdmin } : undefined,
   keepUploadsDays,
   ...(tutorialDir ? { tutorialDir } : {}),
@@ -144,6 +169,7 @@ process.stdout.write(`${JSON.stringify({
   localAgents: Boolean(localAgents),
   tutorial: tutorialDir,
   urls: server.urls,
+  bridgeOperatorOrigin: server.bridgeOperatorOrigin,
 })}\n`);
 if (!clientDir) {
   process.stderr.write('note: dist/collab not found — API/WS only (use the vite dev client)\n');

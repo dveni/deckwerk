@@ -39,6 +39,7 @@ const BROWSER_MARKERS = [
 /** Suites that reach Electron through an imported compiler/server boundary. */
 const BROWSER_BY_NATURE = [
   'test/agentCli.test.ts',
+  'test/bridgeStop.test.ts',
   'test/collabServer.test.ts',
   'test/htmlAuthoring.test.ts',
   'test/scratchpadRenderingBrowser.test.ts',
