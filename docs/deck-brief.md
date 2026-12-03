@@ -80,5 +80,5 @@ browser, that is a DeckWerk bug: say so rather than working around it.
 ## About this file
 
 DeckWerk regenerates this `AGENTS.md` when the deck opens. Delete the
-generated marker on its first line to keep a custom copy. Longer references,
-if you ever need them: `slide-agent docs`.
+generated marker on its first line to keep a custom copy. Before improvising a feature,
+look up native recipes with `slide-agent capabilities` (e.g. `slide-agent capabilities builds`). More: `slide-agent docs`.

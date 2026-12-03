@@ -48,6 +48,7 @@ Do not wait for the watched sync and apply the unchanged page afterward.
 Everything else:
 
   docs                                    the full brief (AGENTS.md)
+  capabilities [ids...]                   native authoring recipes from the server (read-only)
   validate  [--slide id|number|--selected] structure, references, assets, and canvas overflows
   render    (--selected|--slide …|--all) --output <dir>
                                           PNGs of slides, through the server's renderer
@@ -217,6 +218,9 @@ async function main(argv) {
     }
     case 'docs':
       out(readFileSync(join(ROOT, 'AGENTS.md'), 'utf8'));
+      return EXIT_OK;
+    case 'capabilities':
+      out(await api('/api/capabilities', { only: rest.join(',') }));
       return EXIT_OK;
     case 'new': {
       const { options } = parseArgs(rest, ['count']);

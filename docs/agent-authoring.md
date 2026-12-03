@@ -15,6 +15,29 @@ Use these when you need to understand a slide without creating an editable page:
 `--html-body` is read-only and intentionally has no scope marker. Do not apply
 it. Use full `--html` only when you will change native slide objects.
 
+## Discover the native authoring recipes
+
+Use `slide-agent capabilities [ids...]` locally or `./deck capabilities [ids...]`
+in a hosted mirror. With no IDs it lists the catalog; pass space-separated IDs to
+get only the relevant recipes. Look these up before writing custom JavaScript or
+CSS to simulate a feature that DeckWerk can already present natively.
+
+Without either CLI, query the same catalog on the DeckWerk server you're
+authoring for (using that server's normal access, e.g. through Tailscale Serve):
+
+```sh
+curl -fsS "$DECKWERK_ORIGIN/api/capabilities"
+curl -fsS --get --data-urlencode 'only=builds,video-compare' "$DECKWERK_ORIGIN/api/capabilities"
+```
+
+`DECKWERK_ORIGIN` is the server origin (scheme and host, plus port if needed).
+The read-only `GET` needs no deck ID or bridge session. It returns JSON with
+`howToUse` and `capabilities`; unknown IDs do not match (an all-unknown filter
+returns `[]` in `capabilities`). Recipes contain native `elements`, optional
+`timeline` and `slide` fields, and authoring notes. Use the running server's
+response, not a catalog copied into an agent's instructions: versions can differ.
+Unlike the local CLI, the HTTP response does not include local artifact paths.
+
 ## Structural editing
 
 - Edit an id-bearing section to replace its slide.

@@ -832,6 +832,36 @@ describe.skipIf(!electronBinary)('a hosted session', { timeout: 240_000 }, () =>
     await hosted?.close();
   });
 
+  it('looks up the running server’s read-only capability catalog through the downloaded bridge helper', async () => {
+    hosted = await hostedWorkspace();
+    const before = await hosted.run('context');
+    expect(typeof before.json?.revision).toBe('string');
+    const transactions = hosted.human.transactions.length;
+
+    const filtered = await hosted.run('capabilities', 'builds', 'video-compare');
+    expect(filtered.code, filtered.stderr).toBe(0);
+    expect(filtered.json?.capabilities.map((recipe: { id: string }) => recipe.id).sort())
+      .toEqual(['builds', 'video-compare']);
+    const direct = await fetch(`${hosted.origin}/api/capabilities?only=builds,video-compare`);
+    expect(direct.ok).toBe(true);
+    expect(filtered.json).toEqual(await direct.json());
+
+    const full = await hosted.run('capabilities');
+    const directFull = await fetch(`${hosted.origin}/api/capabilities`);
+    expect(directFull.ok).toBe(true);
+    expect(full.code, full.stderr).toBe(0);
+    expect(full.json).toEqual(await directFull.json());
+    expect(full.json?.capabilities.length).toBeGreaterThan(2);
+
+    const unknown = await hosted.run('capabilities', 'not-a-deckwerk-capability');
+    expect(unknown.code, unknown.stderr).toBe(0);
+    expect(unknown.json?.capabilities).toEqual([]);
+    expect((await hosted.run('help')).stdout).toContain('capabilities [ids...]');
+    expect((await hosted.run('docs')).stdout).toContain('./deck capabilities');
+    expect((await hosted.run('context')).json?.revision).toBe(before.json?.revision);
+    expect(hosted.human.transactions).toHaveLength(transactions);
+  });
+
   it('syncs a watched save with no apply, stamps it, and an untouched save lands nothing in History', async () => {
     hosted = await hostedWorkspace();
     const txnsBefore = hosted.human.transactions.length;
