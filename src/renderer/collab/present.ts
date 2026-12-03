@@ -323,6 +323,7 @@ function mountAudience(): void {
     resolveSrc,
     onCursor: publishState,
     mediaBlobs,
+    comparisonControls: !agentViewer,
   });
   // Opening on a slide's first step plays what runs on arriving there, as
   // starting the show does; opening mid-slide resolves to that step.

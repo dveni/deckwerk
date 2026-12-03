@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from 'vitest';
 import { emptyDeck, parseDeck, type SlideElement } from '../src/shared/deck.js';
-import { elementFromNode, slideToHtml, type MeasuredNode } from '../src/shared/htmlSlides.js';
+import { elementFromNode, slidesToHtml, slideToHtml, type MeasuredNode } from '../src/shared/htmlSlides.js';
 import {
   DEFAULT_WIPE,
   arrangeAsWipe,
@@ -196,6 +196,20 @@ describe('drawing the wipe', () => {
 });
 
 describe('native checkerboard comparison', () => {
+  it('paints comparisons in static HTML without baking paint into the authoring styles', () => {
+    const slide = emptyDeck('static').slides[0];
+    slide.elements = [image({ compare: 'checkerboard', checkerSize: 31 }),
+      video({ compare: 'wipe', wipe: 0.25, wipeSlider: true })];
+    const size = { w: 1920, h: 1080 };
+    const staticHtml = slidesToHtml([slide], size, { staticComparisons: true });
+    expect(staticHtml).toContain('mask-size:62px 62px;');
+    expect(staticHtml).toContain('clip-path:inset(0 75% 0 0);');
+    const editableHtml = slidesToHtml([slide], size);
+    expect(editableHtml).not.toContain('mask-size:62px 62px;');
+    expect(editableHtml).not.toContain('clip-path:inset(0 75% 0 0);');
+    expect(editableHtml).toContain('data-checker-size="31"');
+    expect(editableHtml).toContain('data-wipe-slider="true"');
+  });
   it('preserves authored tile size and phase through the slide model and HTML export', () => {
     const item = elementFromNode(measured({
       tag: 'img', attrs: { src: 'assets/a.png' },

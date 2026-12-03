@@ -96,9 +96,21 @@ describe.skipIf(!electronBinary || !ffmpeg)('presenting a synced wipe', () => {
     const deck = emptyDeck('Video compare');
     const first = deck.slides[0];
     first.elements.push(video('sim', 2), video('real', 3, { compare: 'wipe', wipe: 0.5, wipeSlider: true }));
+    const still = (id: string, color: string, x: number, z: number): Extract<SlideElement, { type: 'image' }> => ({
+      id, type: 'image', x, y: 160, w: 840, h: 675, rot: 0, z, opacity: 1, class: [], style: {},
+      src: `assets/${color}.svg`, fit: 'fill', alt: color, sourceBox: null,
+    });
+    for (const [name, fill] of [['red', '#f00000'], ['blue', '#0000f0']]) {
+      await writeFile(join(deckDir, 'assets', `${name}.svg`),
+        `<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><rect width="100" height="100" fill="${fill}"/></svg>`);
+    }
     deck.slides.push({ ...structuredClone(first), id: 'after', elements: [
-      video('checker-under', 2), video('checker-top', 3, { compare: 'checkerboard', checkerSize: 40 }),
-    ], timeline: [] });
+      still('checker-under', 'blue', 80, 2), { ...still('checker-top', 'red', 80, 3), compare: 'checkerboard', checkerSize: 40 },
+      still('wipe-under', 'blue', 1000, 4), { ...still('wipe-top', 'red', 1000, 5), compare: 'wipe', wipe: 0.5, wipeSlider: true },
+      { id: 'build', type: 'text', x: 80, y: 850, w: 640, h: 100, rot: 0, z: 6, opacity: 1,
+        class: [], style: {}, html: 'Next build', align: 'left', valign: 'top' },
+    ], timeline: [{ id: 'reveal', trigger: { on: 'click', ref: null, delay: 0 },
+      action: { type: 'appear', target: 'build', value: null } }] });
     await saveDeck(deckDir, deck);
     await writeFile(join(deckDir, 'theme.css'), '.slide { background: #ffffff; }\n', 'utf8');
 
@@ -116,6 +128,29 @@ describe.skipIf(!electronBinary || !ffmpeg)('presenting a synced wipe', () => {
     await eventually(async () => editor!.evaluate<number>(
       '(window.store?.get().deck?.slides?.length ?? -1)',
     ), 'the editor never loaded the fixture deck', (count) => count === 2);
+
+    // Sample server-rendered pixels, not just stylesheet declarations. Both
+    // sources have distinctive solid colours so the two modes cannot pass by
+    // painting only the top layer.
+    expect(await editor!.evaluate(`(async () => {
+      const response = await fetch('/api/render-slide.png?deck=${DECK_ID}&slideId=after');
+      const bitmap = await createImageBitmap(await response.blob());
+      const canvas = document.createElement('canvas');
+      canvas.width = bitmap.width;
+      canvas.height = bitmap.height;
+      const g = canvas.getContext('2d'); g.drawImage(bitmap, 0, 0);
+      return [[100,196],[140,196],[1200,196],[1600,196]].map(([x,y]) => [...g.getImageData(x,y,1,1).data].slice(0,3));
+    })()`)).toEqual([[240,0,0], [0,0,240], [240,0,0], [0,0,240]]);
+    await editor!.evaluate(`(() => {
+      const frame = document.createElement('iframe'); frame.id = 'passive-compare';
+      frame.src = '/present.html?deck=${DECK_ID}&slide=2&agent=1'; document.body.append(frame);
+    })()`);
+    await eventually(() => editor!.evaluate<number>(`(() => {
+      const doc = document.getElementById('passive-compare').contentDocument;
+      const stage = doc?.querySelector('.stage > [data-slide-id="after"]');
+      return stage ? stage.querySelectorAll('.comparison-controls').length : -1;
+    })()`), 'the passive player exposed comparison controls', (count) => count === 0);
+    await editor!.evaluate(`document.getElementById('passive-compare').remove()`);
 
     // The editor canvas draws the divider statically, where the deck says.
     await eventually(async () => editor!.evaluate<string | null>(
@@ -243,9 +278,9 @@ describe.skipIf(!electronBinary || !ffmpeg)('presenting a synced wipe', () => {
       'a plain click on the slide never advanced it', (id) => id === 'after');
     const checker = `(() => {
       const doc = ${PRESENT_DOC};
-      const video = doc?.querySelector('[data-element-id="checker-top"] video');
-      if (!video) return null;
-      const styles = doc.defaultView.getComputedStyle(video);
+      const image = doc?.querySelector('[data-element-id="checker-top"] img');
+      if (!image) return null;
+      const styles = doc.defaultView.getComputedStyle(image);
       return [styles.maskImage, styles.maskSize];
     })()`;
     const initialMask = await eventually(() => editor!.evaluate<string[] | null>(checker),
@@ -253,8 +288,16 @@ describe.skipIf(!electronBinary || !ffmpeg)('presenting a synced wipe', () => {
     expect(initialMask?.[1]).toBe('80px 80px');
     const invert = await pointIn('button[aria-label="Invert checkerboard"]', 0.5, 0.5);
     await editor!.clickAt(invert.x, invert.y);
-    await eventually(() => editor!.evaluate<string[] | null>(checker), 'invert did not swap the checkerboard mask',
+    const inverted = await eventually(() => editor!.evaluate<string[] | null>(checker), 'invert did not swap the checkerboard mask',
       (mask) => Boolean(mask && mask[0] !== initialMask?.[0]));
+    const sizeAt = await pointIn('input[aria-label="Checkerboard tile size"]', 0.36, 0.5);
+    await editor!.clickAt(sizeAt.x, sizeAt.y);
+    const adjusted = await eventually(() => editor!.evaluate<string[] | null>(checker), 'tile size did not change',
+      (mask) => Boolean(mask && mask[0] === inverted?.[0] && mask[1] !== initialMask?.[1]));
+    await editor!.clickAt(corner.x, corner.y);
+    await eventually(() => editor!.evaluate<boolean>(`(${PRESENT_DOC}.querySelector('[data-element-id="build"]')?.style.visibility === 'visible')`),
+      'the ordinary click did not advance the build', (visible) => visible);
+    expect(await editor!.evaluate(checker)).toEqual(adjusted);
     expect(await editor!.evaluate<string | null>(shownSlide)).toBe('after');
   }, 120_000);
 });

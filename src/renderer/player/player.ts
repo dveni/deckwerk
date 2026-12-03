@@ -28,7 +28,7 @@ import {
 } from './videoSync.js';
 import { syncLengthOf, type SyncLength } from '@shared/compare.js';
 import { mountGroupScrubber } from './groupScrubber.js';
-import { mountWipeDrag } from './wipe.js';
+import { mountWipeDrag, newComparisonState } from './wipe.js';
 import { animateCompositeFade, animateDirectionalWipe } from './nativeBuildEffects.js';
 import {
   applyStageScale,
@@ -81,6 +81,8 @@ export interface PlayerOptions {
    * The browser presentation passes one; see mediaBlobCache.ts for why.
    */
   mediaBlobs?: MediaBlobCache;
+  /** Passive viewers render the authored comparison but cannot change it. */
+  comparisonControls?: boolean;
 }
 
 /**
@@ -200,6 +202,8 @@ export class Player {
   private syncedGroups = new Set<string>();
   /** Wipe dividers and group scrubbers are live for the current step. */
   private compareMounted = false;
+  private readonly comparisonControls: boolean;
+  private comparisonState = newComparisonState();
   /** Sync groups the presenter paused from their scrubber, on slide `heldSlide`. */
   private heldGroups = new Set<string>();
   private heldSlide: string | null = null;
@@ -265,6 +269,7 @@ export class Player {
 
   constructor(opts: PlayerOptions) {
     this.deck = opts.deck;
+    this.comparisonControls = opts.comparisonControls !== false;
     prepareCodeBlocks(opts.deck);
     this.container = opts.container;
     this.networkSrc = opts.resolveSrc;
@@ -451,6 +456,7 @@ export class Player {
   /** Swap in a new deck, keeping the cursor where it still makes sense. */
   setDeck(deck: Deck): void {
     this.deck = deck;
+    this.comparisonState = newComparisonState();
     prepareCodeBlocks(deck);
     const slide = Math.min(this.cursor.slide, Math.max(0, deck.slides.length - 1));
     const steps = deck.slides[slide] ? stepCount(deck.slides[slide]) : 1;
@@ -506,6 +512,7 @@ export class Player {
     const previousSlideIndex = this.cursor.slide;
     const slide = slides[Math.min(Math.max(cursor.slide, 0), slides.length - 1)];
     const previousSlide = slides[previousSlideIndex];
+    if (slide.id !== previousSlide?.id) this.comparisonState = newComparisonState();
     const explicitPairs = previousSlide
       ? explicitMorphPairs(previousSlide.elements, slide.elements)
       : [];
@@ -1786,7 +1793,8 @@ export class Player {
       node.addEventListener('click', listener);
       this.mediaListeners.push(() => node.removeEventListener('click', listener));
     }
-    this.mediaListeners.push(mountWipeDrag(root));
+    if (!this.comparisonControls) return;
+    this.mediaListeners.push(mountWipeDrag(root, this.comparisonState));
     for (const [group, members] of groups) {
       if (!this.groupClockOf(members)) continue;
       this.mediaListeners.push(mountGroupScrubber(root, {

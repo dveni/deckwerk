@@ -1,5 +1,5 @@
 import type { SlideElement } from '@shared/deck.js';
-import { checkerSize, clampWipe, MAX_CHECKER_SIZE, MIN_CHECKER_SIZE, wipeClipPath, wipeOf } from '@shared/compare.js';
+import { checkerMask, checkerSize, clampWipe, MAX_CHECKER_SIZE, MIN_CHECKER_SIZE, wipeClipPath, wipeOf } from '@shared/compare.js';
 import { isolatePointer, suppressNextClick } from './pointerIsolation.js';
 
 /**
@@ -22,6 +22,17 @@ const DIVIDER_CLASS = 'wipe-divider';
 const CONTROLS_CLASS = 'comparison-controls';
 
 type MediaElement = Extract<SlideElement, { type: 'image' | 'video' }>;
+interface CheckerState { size: number; inverted: boolean }
+
+/** The current slide's transient comparison settings, never written into a deck. */
+export interface ComparisonState {
+  checkers: Map<string, CheckerState>;
+  wipes: Map<string, number>;
+}
+
+export function newComparisonState(): ComparisonState {
+  return { checkers: new Map(), wipes: new Map() };
+}
 
 /**
  * Draw, move or remove the wipe on a rendered media element. Called from
@@ -82,8 +93,7 @@ function wipeBody(node: HTMLElement): HTMLElement | SVGElement | null {
 
 function placeChecker(body: HTMLElement | SVGElement | null, size: number, inverted: boolean): void {
   if (!body) return;
-  const [a, b] = inverted ? ['#000', 'transparent'] : ['transparent', '#000'];
-  body.style.setProperty('mask-image', `conic-gradient(${a} 0% 25%, ${b} 25% 50%, ${a} 50% 75%, ${b} 75% 100%)`);
+  body.style.setProperty('mask-image', checkerMask(inverted));
   body.style.setProperty('mask-size', `${size * 2}px ${size * 2}px`);
   body.style.setProperty('mask-repeat', 'repeat');
 }
@@ -115,30 +125,33 @@ function rangeControl(bar: HTMLElement, labelText: string, description: string,
   return input;
 }
 
-function mountCheckerboards(root: HTMLElement): Array<() => void> {
+function mountCheckerboards(root: HTMLElement, state: ComparisonState): Array<() => void> {
   // The player rewrites the element's class list as timeline steps apply.
   return [...root.querySelectorAll<HTMLElement>('.element[data-checker-size][data-checker-invert]')].map((node) => {
     const bar = createControls(node, 'checkerboard-controls');
-    const startingSize = checkerSize(Number(node.dataset.checkerSize));
-    let inverted = node.dataset.checkerInvert === 'true';
-    const size = rangeControl(bar, 'Tile size', 'Checkerboard tile size', MIN_CHECKER_SIZE, MAX_CHECKER_SIZE, startingSize);
+    const id = node.dataset.elementId!;
+    const value = state.checkers.get(id) ?? {
+      size: checkerSize(Number(node.dataset.checkerSize)), inverted: node.dataset.checkerInvert === 'true',
+    };
+    const size = rangeControl(bar, 'Tile size', 'Checkerboard tile size', MIN_CHECKER_SIZE, MAX_CHECKER_SIZE, value.size);
     const toggle = document.createElement('button');
     toggle.type = 'button';
     toggle.textContent = 'Invert';
     toggle.setAttribute('aria-label', 'Invert checkerboard');
-    toggle.setAttribute('aria-pressed', String(inverted));
-    const update = (): void => placeChecker(wipeBody(node), checkerSize(size.valueAsNumber), inverted);
+    const update = (): void => {
+      value.size = checkerSize(size.valueAsNumber);
+      state.checkers.set(id, value);
+      toggle.setAttribute('aria-pressed', String(value.inverted));
+      placeChecker(wipeBody(node), value.size, value.inverted);
+    };
     size.addEventListener('input', update);
     toggle.addEventListener('click', () => {
-      inverted = !inverted;
-      toggle.setAttribute('aria-pressed', String(inverted));
+      value.inverted = !value.inverted;
       update();
     });
     bar.appendChild(toggle);
-    return () => {
-      bar.remove();
-      placeChecker(wipeBody(node), checkerSize(Number(node.dataset.checkerSize)), node.dataset.checkerInvert === 'true');
-    };
+    update();
+    return () => bar.remove();
   });
 }
 
@@ -182,17 +195,24 @@ function fractionAt(node: HTMLElement, clientX: number, clientY: number): number
  * Make every wipe divider under `root` draggable, for the presentation.
  * Returns the teardown. A drag never reaches the deck's click-to-advance.
  */
-export function mountWipeDrag(root: HTMLElement): () => void {
-  const teardowns = mountCheckerboards(root);
+export function mountWipeDrag(root: HTMLElement, state = newComparisonState()): () => void {
+  const teardowns = mountCheckerboards(root, state);
   for (const divider of root.querySelectorAll<HTMLElement>(`.element > .${DIVIDER_CLASS}`)) {
     const node = divider.parentElement!;
+    const id = node.dataset.elementId!;
+    const start = state.wipes.get(id) ?? Number.parseFloat(divider.style.left) / 100;
+    const update = (at: number): void => {
+      state.wipes.set(id, at);
+      placeWipe(node, at);
+    };
     if (node.dataset.wipeSlider === 'true') {
       const bar = createControls(node, 'wipe-slider-controls');
       const range = rangeControl(bar, 'Wipe', 'Wipe divider position', 0, 100,
-        Math.round(Number.parseFloat(divider.style.left)));
-      range.addEventListener('input', () => placeWipe(node, range.valueAsNumber / 100));
+        Math.round(start * 100));
+      range.addEventListener('input', () => update(range.valueAsNumber / 100));
       teardowns.push(() => bar.remove());
     }
+    placeWipe(node, start);
     divider.classList.add('wipe-live');
     let dragging: number | null = null;
     const onDown = (event: PointerEvent): void => {
@@ -201,11 +221,11 @@ export function mountWipeDrag(root: HTMLElement): () => void {
       dragging = event.pointerId;
       divider.setPointerCapture?.(event.pointerId);
       divider.classList.add('dragging');
-      placeWipe(node, fractionAt(node, event.clientX, event.clientY));
+      update(fractionAt(node, event.clientX, event.clientY));
     };
     const onMove = (event: PointerEvent): void => {
       if (dragging !== event.pointerId) return;
-      placeWipe(node, fractionAt(node, event.clientX, event.clientY));
+      update(fractionAt(node, event.clientX, event.clientY));
     };
     const onUp = (event: PointerEvent): void => {
       if (dragging !== event.pointerId) return;

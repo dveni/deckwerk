@@ -41,6 +41,19 @@ export function checkerSize(value: number | undefined): number {
     : DEFAULT_CHECKER_SIZE;
 }
 
+export function checkerMask(inverted: boolean): string {
+  const [a, b] = inverted ? ['#000', 'transparent'] : ['transparent', '#000'];
+  return `conic-gradient(${a} 0% 25%, ${b} 25% 50%, ${a} 50% 75%, ${b} 75% 100%)`;
+}
+
+export function comparisonPaint(element: CompareMedia): string {
+  const wipe = wipeOf(element);
+  if (wipe !== null) return `clip-path:${wipeClipPath(wipe)};`;
+  if (element.compare !== 'checkerboard') return '';
+  const period = checkerSize(element.checkerSize) * 2;
+  return `mask-image:${checkerMask(element.checkerInvert === true)}; mask-size:${period}px ${period}px; mask-repeat:repeat;`;
+}
+
 export interface Box { x: number; y: number; w: number; h: number }
 
 export function isCompareMedia(element: SlideElement): element is CompareMedia {

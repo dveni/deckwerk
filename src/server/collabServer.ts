@@ -4257,6 +4257,7 @@ export async function startCollabServer(options: CollabServerOptions): Promise<R
         typeCss: PLAYER_TYPE_CSS,
         base: `/decks/${encodeURIComponent(deckParam)}/`,
         theme: `/api/theme?deck=${encodeURIComponent(deckParam)}`,
+        staticComparisons: true,
       });
       const png = await renderHtmlDraftPng(html, room.session.deck.canvas, 0, {
         base: pathToFileURL(`${room.session.dir}/`).href,

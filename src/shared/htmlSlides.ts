@@ -16,7 +16,7 @@ import { formatLineBuilds } from './codeBlocks.js';
 import { CODE_AUTHORING_CSS } from './codeBlocks.js';
 import { applyTableColumnWidths } from './paragraphs.js';
 import { normalizeHtmlLineHeights, normalizeStyleLineHeight } from './lineHeight.js';
-import { compareDataAttrs, compareFromDataset, syncLengthFromDataset } from './compare.js';
+import { compareDataAttrs, compareFromDataset, comparisonPaint, syncLengthFromDataset } from './compare.js';
 import { mediaFragmentTrim, withoutFragment } from './mediaFragment.js';
 import { layoutMaster, placeNewPlaceholders, syncSlideWithLayoutMaster, type FixedLayout } from './layoutMasters.js';
 import {
@@ -211,6 +211,8 @@ export interface HtmlExportOptions {
   base?: string;
   /** The deck's stylesheet, relative to `base`. */
   theme?: string;
+  /** Paint comparisons in static capture output only; never bake paint into editable styles. */
+  staticComparisons?: boolean;
   /**
    * Emit a blank authoring page holding this many starter sections instead of
    * an export: no scope marker and no slide ids, so every section in it is a
@@ -244,7 +246,7 @@ export function slidesToHtml(
   const scope = encodeURIComponent(JSON.stringify(slides.map((slide) => slide.id)));
   const body = blank > 0
     ? Array.from({ length: blank }, () => BLANK_SECTION).join('\n')
-    : slides.map((slide) => slideToHtml(slide, canvas)).join('\n');
+    : slides.map((slide) => slideToHtml(slide, canvas, options.staticComparisons)).join('\n');
   const title = blank > 0
     ? `${blank} new slide${blank === 1 ? '' : 's'}`
     : (slides.length === 1 ? slides[0].name || slides[0].id : `${slides.length} slides`);
@@ -2131,7 +2133,7 @@ function popSizes(from: string | undefined, peak: string | undefined): { popFrom
  * an untouched export reproduces the slide. Replace those rules with flexbox
  * or grid and the compiler will measure whatever the browser makes of it.
  */
-export function slideToHtml(slide: Slide, canvas: { w: number; h: number }): string {
+export function slideToHtml(slide: Slide, canvas: { w: number; h: number }, staticComparisons = false): string {
   // An object's first appearance is the one its markup states; the compile
   // pairs the page's build with that same entry (`carrySlideState`).
   const builds = new Map<string, TimelineEntry>();
@@ -2150,7 +2152,7 @@ export function slideToHtml(slide: Slide, canvas: { w: number; h: number }): str
     .sort((a, b) => a.z - b.z)
     .map((element) => elementToHtml(
       element, builds.get(element.id), stamp.elements[element.id], equationBuildAttributes(slide, element.id),
-      lineBuilds.get(element.id),
+      lineBuilds.get(element.id), staticComparisons,
     ));
   // What is not on the slide rides inside its section, so a section copied
   // to another deck carries it: the speaker notes, and the timeline whenever
@@ -2235,6 +2237,7 @@ function timelineBlock(timeline: TimelineEntry[]): string {
 
 function elementToHtml(
   element: SlideElement, build?: TimelineEntry, base?: string, extraAttrs: string[] = [], lineBuilds: TimelineEntry[] = [],
+  staticComparisons = false,
 ): string {
   const position = `position:absolute; left:${element.x}px; top:${element.y}px;`
     + ` width:${element.w}px; height:${element.h}px;`
@@ -2272,6 +2275,8 @@ function elementToHtml(
     ...extraAttrs,
   ].filter(Boolean).join(' ');
 
+  const staticPaint = staticComparisons && (element.type === 'image' || element.type === 'video')
+    ? comparisonPaint(element) : '';
   switch (element.type) {
     case 'text': {
       // The player's own markup: a flex body for vertical alignment wrapping a
@@ -2326,14 +2331,14 @@ function elementToHtml(
           + ` data-fit="${element.fit}" data-crop="${boxAttr(element.sourceBox)}"`
           + effectsDataAttrs(element)
           + mediaDataAttrs(element)
-          + ` ${styleAttr(position, inline, media(element), 'overflow:hidden;')}>`
+          + ` ${styleAttr(position, inline, media(element), 'overflow:hidden;', staticPaint)}>`
           + `${notAnObject(croppedMedia('img', element.src, element.sourceBox,
             ` alt="${escape(element.alt)}"`))}</div>`;
       }
       return `  <img ${attrs} src="${escape(element.src)}" alt="${escape(element.alt)}"`
         + effectsDataAttrs(element)
         + mediaDataAttrs(element)
-        + ` ${styleAttr(position, inline, media(element), `object-fit:${element.fit};`)}>`;
+        + ` ${styleAttr(position, inline, media(element), `object-fit:${element.fit};`, staticPaint)}>`;
     case 'video': {
       const flags = `${element.loop ? ' loop' : ''}${element.muted ? ' muted' : ''}`
         + `${element.autoplay ? ' autoplay' : ''}${element.controls ? ' controls' : ''}`;
@@ -2351,7 +2356,7 @@ function elementToHtml(
           + `${element.autoplay ? ' data-autoplay="true"' : ''}`
           + `${element.controls ? ' data-controls="true"' : ''}`
           + `${element.poster ? ` data-poster="${escape(element.poster)}"` : ''}`
-          + ` ${styleAttr(position, inline, media(element), 'overflow:hidden;')}>`
+          + ` ${styleAttr(position, inline, media(element), 'overflow:hidden;', staticPaint)}>`
           + `${notAnObject(croppedMedia('video', mediaFragment(element), element.sourceBox, flags))}</div>`;
       }
       // `#t=` is how a static page asks for the in-point: without it the file
@@ -2364,7 +2369,7 @@ function elementToHtml(
         + effectsDataAttrs(element)
         + mediaDataAttrs(element)
         + `${element.poster ? ` poster="${escape(element.poster)}"` : ''}`
-        + ` ${styleAttr(position, inline, media(element), `object-fit:${element.fit};`)}></video>`;
+        + ` ${styleAttr(position, inline, media(element), `object-fit:${element.fit};`, staticPaint)}></video>`;
     }
     case 'shape':
       // A shape has no markup of its own, so its parameters ride on data
