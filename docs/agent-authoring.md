@@ -28,6 +28,15 @@ it. Use full `--html` only when you will change native slide objects.
 Every apply reports `changes.replaced`, `inserted`, `deleted`, and `moved`.
 Unexpected deletion means stop and undo before another save.
 
+## Native media comparisons
+
+For two aligned images or videos, run `slide-agent capabilities checkerboard`
+for the native checkerboard. Put `data-compare="checkerboard"` on the upper
+layer only, with optional `data-checker-size` (slide pixels) and
+`data-checker-invert`. Keep both layers in the same box; the presentation
+controls don't change the saved defaults. Don't recreate the overlay as a web
+element unless the comparison needs additional application-specific controls.
+
 ## Native objects
 
 Use semantic HTML, flexbox/grid, role classes, and normal media tags. Real lists

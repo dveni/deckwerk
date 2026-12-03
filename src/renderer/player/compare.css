@@ -82,6 +82,53 @@
   transform: translate(-50%, -50%) scale(1.08);
 }
 
+/* Native comparison controls are added only by the live presenter. */
+.comparison-controls {
+  position: absolute;
+  z-index: 3;
+  inset: 8px 8px auto 8px;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 12px;
+  max-width: 390px;
+  border-radius: 8px;
+  background: rgba(16, 16, 20, 0.9);
+  color: white;
+  font: 500 16px/1.2 system-ui, sans-serif;
+  pointer-events: auto;
+}
+
+.comparison-controls label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
+}
+
+.comparison-controls input {
+  min-width: 20px;
+  flex: 1;
+  accent-color: #7ac7ff;
+}
+
+.comparison-controls button {
+  border: 1px solid #91919a;
+  border-radius: 5px;
+  padding: 4px 8px;
+  background: #2b2b31;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.comparison-controls button[aria-pressed="true"] {
+  background: #225174;
+  border-color: #7ac7ff;
+}
+
 /* --- sync group scrubber --------------------------------------------------- */
 .sync-scrubber {
   position: absolute;

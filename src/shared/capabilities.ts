@@ -353,6 +353,31 @@ export function capabilities(): Capability[] {
       ],
     },
     {
+      id: 'checkerboard',
+      what: 'Alternate tiles from two aligned images or videos in one box.',
+      when: 'Assess registration or compare fine structures across two versions of a picture.',
+      notes: [
+        'In Props → Compare, select both pictures and choose Arrange as checkerboard. Set the tile size in slide pixels (8–512, default 64); Invert tiles swaps which source owns the top-left tile.',
+        'In HTML stack the media in the same box. Set data-compare="checkerboard", optionally data-checker-size="56" and data-checker-invert="true", on the upper layer only.',
+        'Where both sources are videos, a common data-sync-group keeps them frame-matched. Pre-align or crop sources before comparing: the checkerboard does not register the images or map pixels to physical units.',
+        'The presenter can change Tile size and Invert without editing the saved slide. Static views display the authored defaults without controls.',
+      ],
+      elements: [
+        text('cap-checkerboard-title', 'Aligned media · checkerboard', TITLE, { class: ['role-title'] }),
+        {
+          id: 'cap-checkerboard-under', type: 'image', x: 320, y: 240, w: 1280, h: 620,
+          rot: 0, z: 1, opacity: 1, class: [], style: {}, src: 'assets/swatch.png',
+          fit: 'cover', sourceBox: null, alt: 'Colour source',
+        },
+        {
+          id: 'cap-checkerboard-top', type: 'image', x: 320, y: 240, w: 1280, h: 620,
+          rot: 0, z: 2, opacity: 1, class: [], style: {}, src: 'assets/swatch.png',
+          fit: 'cover', sourceBox: null, alt: 'Greyscale source', effects: [{ type: 'grayscale', amount: 1 }],
+          compare: 'checkerboard', checkerSize: 56, checkerInvert: false,
+        },
+      ],
+    },
+    {
       id: 'flip',
       what: 'Any object mirrored left to right or top to bottom, as Keynote\'s Flip does it.',
       when: 'A pointer or a photo that should face the other way, without redrawing or re-exporting it.',

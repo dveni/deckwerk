@@ -1,5 +1,5 @@
 import type { SlideElement } from '@shared/deck.js';
-import { clampWipe, wipeClipPath, wipeOf } from '@shared/compare.js';
+import { checkerSize, clampWipe, MAX_CHECKER_SIZE, MIN_CHECKER_SIZE, wipeClipPath, wipeOf } from '@shared/compare.js';
 import { isolatePointer, suppressNextClick } from './pointerIsolation.js';
 
 /**
@@ -19,6 +19,7 @@ import { isolatePointer, suppressNextClick } from './pointerIsolation.js';
  */
 
 const DIVIDER_CLASS = 'wipe-divider';
+const CONTROLS_CLASS = 'comparison-controls';
 
 type MediaElement = Extract<SlideElement, { type: 'image' | 'video' }>;
 
@@ -34,6 +35,17 @@ export function syncWipe(
 ): void {
   const fraction = wipeOf(el);
   let divider = node.querySelector<HTMLElement>(`:scope > .${DIVIDER_CLASS}`);
+  const board = el.compare === 'checkerboard';
+  node.classList.toggle('compare-checkerboard', board);
+  if (board) {
+    node.dataset.checkerSize = String(checkerSize(el.checkerSize));
+    node.dataset.checkerInvert = String(el.checkerInvert === true);
+    placeChecker(body, checkerSize(el.checkerSize), el.checkerInvert === true);
+  } else {
+    delete node.dataset.checkerSize;
+    delete node.dataset.checkerInvert;
+    for (const property of ['mask-image', 'mask-size', 'mask-repeat']) body?.style.removeProperty(property);
+  }
   if (fraction === null) {
     divider?.remove();
     body?.style.removeProperty('clip-path');
@@ -60,11 +72,72 @@ export function syncWipe(
 /** The element's media body: its first child that is not decoration. */
 function wipeBody(node: HTMLElement): HTMLElement | SVGElement | null {
   for (const child of node.children) {
-    if (child.classList.contains('media-border-overlay') || child.classList.contains(DIVIDER_CLASS)) continue;
+    if (['media-border-overlay', DIVIDER_CLASS, CONTROLS_CLASS].some((name) => child.classList.contains(name))) continue;
     if (child.tagName.toLowerCase() === 'svg' && child.querySelector('filter')) continue;
     return child as HTMLElement | SVGElement;
   }
   return null;
+}
+
+function placeChecker(body: HTMLElement | SVGElement | null, size: number, inverted: boolean): void {
+  if (!body) return;
+  const [a, b] = inverted ? ['#000', 'transparent'] : ['transparent', '#000'];
+  body.style.setProperty('mask-image', `conic-gradient(${a} 0% 25%, ${b} 25% 50%, ${a} 50% 75%, ${b} 75% 100%)`);
+  body.style.setProperty('mask-size', `${size * 2}px ${size * 2}px`);
+  body.style.setProperty('mask-repeat', 'repeat');
+}
+
+function createControls(node: HTMLElement, className: string): HTMLDivElement {
+  const bar = document.createElement('div');
+  bar.className = `${CONTROLS_CLASS} ${className}`;
+  // Keep native range pointer/keyboard defaults, but do not navigate the deck.
+  for (const type of ['click', 'dblclick', 'auxclick', 'pointerdown', 'pointerup',
+    'mousedown', 'mouseup', 'keydown', 'keyup', 'change', 'input']) {
+    bar.addEventListener(type, (event) => event.stopPropagation());
+  }
+  node.appendChild(bar);
+  return bar;
+}
+
+function rangeControl(bar: HTMLElement, labelText: string, description: string,
+  min: number, max: number, value: number): HTMLInputElement {
+  const label = document.createElement('label');
+  label.textContent = labelText;
+  const input = document.createElement('input');
+  input.type = 'range';
+  input.min = String(min);
+  input.max = String(max);
+  input.value = String(value);
+  input.setAttribute('aria-label', description);
+  label.appendChild(input);
+  bar.appendChild(label);
+  return input;
+}
+
+function mountCheckerboards(root: HTMLElement): Array<() => void> {
+  return [...root.querySelectorAll<HTMLElement>('.element.compare-checkerboard')].map((node) => {
+    const bar = createControls(node, 'checkerboard-controls');
+    const startingSize = checkerSize(Number(node.dataset.checkerSize));
+    let inverted = node.dataset.checkerInvert === 'true';
+    const size = rangeControl(bar, 'Tile size', 'Checkerboard tile size', MIN_CHECKER_SIZE, MAX_CHECKER_SIZE, startingSize);
+    const toggle = document.createElement('button');
+    toggle.type = 'button';
+    toggle.textContent = 'Invert';
+    toggle.setAttribute('aria-label', 'Invert checkerboard');
+    toggle.setAttribute('aria-pressed', String(inverted));
+    const update = (): void => placeChecker(wipeBody(node), checkerSize(size.valueAsNumber), inverted);
+    size.addEventListener('input', update);
+    toggle.addEventListener('click', () => {
+      inverted = !inverted;
+      toggle.setAttribute('aria-pressed', String(inverted));
+      update();
+    });
+    bar.appendChild(toggle);
+    return () => {
+      bar.remove();
+      placeChecker(wipeBody(node), checkerSize(Number(node.dataset.checkerSize)), node.dataset.checkerInvert === 'true');
+    };
+  });
 }
 
 /** Put the divider at `fraction` of the box's width and clip the upper layer to match. */
@@ -106,7 +179,7 @@ function fractionAt(node: HTMLElement, clientX: number, clientY: number): number
  * Returns the teardown. A drag never reaches the deck's click-to-advance.
  */
 export function mountWipeDrag(root: HTMLElement): () => void {
-  const teardowns: Array<() => void> = [];
+  const teardowns = mountCheckerboards(root);
   for (const divider of root.querySelectorAll<HTMLElement>(`.element > .${DIVIDER_CLASS}`)) {
     const node = divider.parentElement!;
     divider.classList.add('wipe-live');

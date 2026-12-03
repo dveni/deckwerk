@@ -30,6 +30,16 @@ export const DEFAULT_SYNC_LENGTH: SyncLength = 'shortest';
 
 /** Where a new wipe puts its divider: the middle, so both sides read equally. */
 export const DEFAULT_WIPE = 0.5;
+export const DEFAULT_CHECKER_SIZE = 64;
+export const MIN_CHECKER_SIZE = 8;
+export const MAX_CHECKER_SIZE = 512;
+export type ComparisonMode = NonNullable<CompareMedia['compare']>;
+
+export function checkerSize(value: number | undefined): number {
+  return value !== undefined && Number.isFinite(value)
+    ? Math.max(MIN_CHECKER_SIZE, Math.min(MAX_CHECKER_SIZE, Math.round(value)))
+    : DEFAULT_CHECKER_SIZE;
+}
 
 export interface Box { x: number; y: number; w: number; h: number }
 
@@ -60,6 +70,11 @@ export function wipeClipPath(fraction: number): string {
 
 /** `data-compare` / `data-wipe` for the HTML an agent edits. */
 export function compareDataAttrs(element: CompareMedia): string {
+  if (element.compare === 'checkerboard') {
+    return ' data-compare="checkerboard"'
+      + (element.checkerSize === undefined ? '' : ` data-checker-size="${checkerSize(element.checkerSize)}"`)
+      + (element.checkerInvert === undefined ? '' : ` data-checker-invert="${element.checkerInvert}"`);
+  }
   if (element.compare !== 'wipe') return '';
   return ` data-compare="wipe" data-wipe="${clampWipe(element.wipe ?? DEFAULT_WIPE)}"`;
 }
@@ -72,7 +87,16 @@ export function compareDataAttrs(element: CompareMedia): string {
  */
 export function compareFromDataset(
   dataset: Record<string, string | undefined>,
-): { compare?: 'wipe'; wipe?: number } {
+): Pick<CompareMedia, 'compare' | 'wipe' | 'checkerSize' | 'checkerInvert'> {
+  if (dataset.compare === 'checkerboard') {
+    const size = dataset.checkerSize?.trim();
+    const phase = dataset.checkerInvert;
+    return {
+      compare: 'checkerboard',
+      ...(size ? { checkerSize: checkerSize(Number(size)) } : {}),
+      ...(phase === 'true' || phase === 'false' ? { checkerInvert: phase === 'true' } : {}),
+    };
+  }
   if (dataset.compare !== 'wipe') return {};
   const raw = (dataset.wipe ?? '').trim();
   const percent = /^([+-]?[\d.]+)\s*%$/.exec(raw);
@@ -123,6 +147,12 @@ export function wipeLayers(
   elements: readonly SlideElement[],
   element: SlideElement,
 ): { top: CompareMedia; under: CompareMedia | null } | null {
+  return comparisonLayers(elements, element, 'wipe');
+}
+
+export function comparisonLayers(
+  elements: readonly SlideElement[], element: SlideElement, mode?: ComparisonMode,
+): { top: CompareMedia; under: CompareMedia | null } | null {
   if (!isCompareMedia(element)) return null;
   const order = paintOrder(elements);
   const partnerOf = (top: CompareMedia, candidate: SlideElement): boolean => {
@@ -131,14 +161,16 @@ export function wipeLayers(
       && candidate.syncGroup === top.syncGroup) return true;
     return sameBox(top, candidate);
   };
-  if (element.compare === 'wipe') {
+  const compares = (candidate: CompareMedia): boolean =>
+    candidate.compare !== undefined && (!mode || candidate.compare === mode);
+  if (compares(element)) {
     const below = order.slice(0, order.indexOf(element)).reverse();
     const under = below.find((candidate) => partnerOf(element, candidate)) ?? null;
     return { top: element, under: under as CompareMedia | null };
   }
   const above = order.slice(order.indexOf(element) + 1);
   const top = above.find((candidate) =>
-    isCompareMedia(candidate) && candidate.compare === 'wipe' && partnerOf(candidate, element));
+    isCompareMedia(candidate) && compares(candidate) && partnerOf(candidate, element));
   return top ? { top: top as CompareMedia, under: element } : null;
 }
 
@@ -151,10 +183,16 @@ export function wipeOfPair(
   elements: readonly SlideElement[],
   ids: readonly string[],
 ): { top: CompareMedia; under: CompareMedia } | null {
+  return comparisonOfPair(elements, ids, 'wipe');
+}
+
+export function comparisonOfPair(
+  elements: readonly SlideElement[], ids: readonly string[], mode?: ComparisonMode,
+): { top: CompareMedia; under: CompareMedia } | null {
   if (ids.length !== 2 || ids[0] === ids[1]) return null;
   const first = elements.find((element) => element.id === ids[0]);
   if (!first) return null;
-  const layers = wipeLayers(elements, first);
+  const layers = comparisonLayers(elements, first, mode);
   if (!layers?.under) return null;
   const pair = [layers.top.id, layers.under.id];
   return pair.includes(ids[0]) && pair.includes(ids[1])
@@ -182,6 +220,21 @@ export function wipeCandidates(
  * different moments. Returns false when the pair cannot be a wipe.
  */
 export function arrangeAsWipe(elements: SlideElement[], ids: readonly [string, string]): boolean {
+  return arrangeComparison(elements, ids, 'wipe');
+}
+
+export function setCompareMode(element: CompareMedia, mode: ComparisonMode): void {
+  element.compare = mode;
+  if (mode === 'wipe') {
+    element.wipe = clampWipe(element.wipe ?? DEFAULT_WIPE);
+    delete element.checkerSize;
+    delete element.checkerInvert;
+  } else {
+    delete element.wipe;
+  }
+}
+
+export function arrangeComparison(elements: SlideElement[], ids: readonly [string, string], mode: ComparisonMode): boolean {
   const pair = ids.map((id) => elements.find((element) => element.id === id));
   if (pair.some((element) => !element || !isCompareMedia(element))) return false;
   const [a, b] = pair as [CompareMedia, CompareMedia];
@@ -215,10 +268,11 @@ export function arrangeAsWipe(elements: SlideElement[], ids: readonly [string, s
   order.splice(order.indexOf(after) + 1, 0, before);
   order.forEach((element, index) => { element.z = index + 1; });
 
-  before.compare = 'wipe';
-  before.wipe = clampWipe(before.wipe ?? DEFAULT_WIPE);
+  setCompareMode(before, mode);
   delete after.compare;
   delete after.wipe;
+  delete after.checkerSize;
+  delete after.checkerInvert;
   return true;
 }
 

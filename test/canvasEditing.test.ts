@@ -2896,6 +2896,26 @@ describe('same-kind multi-selection properties', () => {
     expect(videoGroup.textContent).not.toContain('Edit mask');
     expect(videoGroup.textContent).not.toContain('Trim');
   });
+
+  it('arranges selected media as a checkerboard and stores editable comparison defaults', () => {
+    const { store } = setup();
+    const first = store.slide!.elements.find((element) => element.id === 'video-1')!;
+    store.commit((deck) => deck.slides[0].elements.push({ ...structuredClone(first), id: 'video-2', x: 800 }));
+    store.select(['video-1', 'video-2']);
+    const host = document.createElement('aside');
+    document.body.appendChild(host);
+    new Inspector(host, store);
+    const button = [...host.querySelectorAll('button')].find((b) => b.textContent === 'Arrange as checkerboard');
+    expect(button).toBeDefined();
+    button!.click();
+    const top = store.slide!.elements.find((e) => e.type === 'video' && e.compare === 'checkerboard');
+    expect(top).toBeDefined();
+    const size = [...host.querySelectorAll('label')].find((el) => el.textContent?.includes('Tile size'))!
+      .querySelector('input')!;
+    size.value = '50';
+    size.dispatchEvent(new Event('change', { bubbles: true }));
+    expect(store.slide!.elements.find((el) => el.id === top!.id)).toMatchObject({ checkerSize: 50 });
+  });
 });
 
 describe('curly braces', () => {

@@ -16,6 +16,7 @@ import {
   wipeOf,
 } from '../src/shared/compare.js';
 import { renderElement, syncMediaFrame } from '../src/renderer/player/render.js';
+import { mountWipeDrag } from '../src/renderer/player/wipe.js';
 import { capabilities } from '../src/shared/capabilities.js';
 
 /**
@@ -118,14 +119,14 @@ describe('arranging two pictures as a wipe', () => {
   });
 });
 
-describe('the wipe in the HTML an agent edits', () => {
-  function measured(over: Partial<MeasuredNode>): MeasuredNode {
-    return {
-      tag: 'video', elementId: null, classes: [], dataset: {}, rect: { x: 0, y: 0, w: 400, h: 300 },
-      rotation: 0, opacity: 1, style: {}, html: '', attrs: { src: 'assets/a.mp4' }, ...over,
-    };
-  }
+function measured(over: Partial<MeasuredNode>): MeasuredNode {
+  return {
+    tag: 'video', elementId: null, classes: [], dataset: {}, rect: { x: 0, y: 0, w: 400, h: 300 },
+    rotation: 0, opacity: 1, style: {}, html: '', attrs: { src: 'assets/a.mp4' }, ...over,
+  };
+}
 
+describe('the wipe in the HTML an agent edits', () => {
   it('is written as data-compare / data-wipe on the top layer only', () => {
     const deck = emptyDeck('Wipe');
     deck.slides[0].elements.push(
@@ -191,6 +192,48 @@ describe('drawing the wipe', () => {
     const node = renderElement(video(), { resolveSrc });
     expect(node.querySelector('.wipe-divider')).toBeNull();
     expect(node.querySelector('video')!.style.clipPath).toBe('');
+  });
+});
+
+describe('native checkerboard comparison', () => {
+  it('preserves authored tile size and phase through the slide model and HTML export', () => {
+    const item = elementFromNode(measured({
+      tag: 'img', attrs: { src: 'assets/a.png' },
+      dataset: { compare: 'checkerboard', checkerSize: '37', checkerInvert: 'true' },
+    }), 'top', 2);
+    expect(item).toMatchObject({ compare: 'checkerboard', checkerSize: 37, checkerInvert: true });
+    const deck = emptyDeck('compare');
+    deck.slides[0].elements = [image(), item!];
+    const parsed = parseDeck(JSON.parse(JSON.stringify(deck)));
+    expect(slideToHtml(parsed.slides[0], parsed.canvas)).toContain(
+      'data-compare="checkerboard" data-checker-size="37" data-checker-invert="true"',
+    );
+  });
+
+  it('paints alternate tiles and isolates non-destructive live size and invert controls', () => {
+    const root = document.createElement('div');
+    const top = image({ compare: 'checkerboard', checkerSize: 32 });
+    const node = renderElement(top, { resolveSrc: (src) => src });
+    root.append(node);
+    const body = node.querySelector('img')!;
+    expect(body.style.maskSize).toBe('64px 64px');
+    expect(node.querySelector('input')).toBeNull();
+    const stop = mountWipeDrag(root);
+    const size = node.querySelector<HTMLInputElement>('input[aria-label="Checkerboard tile size"]')!;
+    const invert = node.querySelector<HTMLButtonElement>('button[aria-label="Invert checkerboard"]')!;
+    let bubbled = 0;
+    root.addEventListener('click', () => { bubbled += 1; });
+    size.value = '50';
+    size.dispatchEvent(new Event('input', { bubbles: true }));
+    expect(body.style.maskSize).toBe('100px 100px');
+    const original = body.style.maskImage;
+    invert.click();
+    expect(invert.getAttribute('aria-pressed')).toBe('true');
+    expect(body.style.maskImage).not.toBe(original);
+    expect(bubbled).toBe(0);
+    expect(top.checkerSize).toBe(32);
+    stop();
+    expect(node.querySelector('input')).toBeNull();
   });
 });
 

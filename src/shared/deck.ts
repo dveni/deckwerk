@@ -219,6 +219,13 @@ const TextElement = BaseElement.extend({
  */
 export const NEW_MEDIA_FIT = 'contain' as const;
 
+const ComparisonFields = {
+  compare: z.enum(['wipe', 'checkerboard']).optional(),
+  wipe: z.number().min(0).max(1).optional(),
+  checkerSize: z.number().int().min(8).max(512).optional(),
+  checkerInvert: z.boolean().optional(),
+};
+
 const ImageElement = BaseElement.extend({
   type: z.literal('image'),
   /** Deck-relative path, e.g. "assets/fig.png". */
@@ -243,8 +250,7 @@ const ImageElement = BaseElement.extend({
    * The upper layer of a before/after wipe, exactly as on a video: a still
    * over a still, or a still over a clip. See `compare` on VideoElement.
    */
-  compare: z.enum(['wipe']).optional(),
-  wipe: z.number().min(0).max(1).optional(),
+  ...ComparisonFields,
   /**
    * A crop, expressed as where the *whole* image sits relative to this
    * element's box. The element box is the visible window; anything outside it
@@ -305,8 +311,7 @@ const VideoElement = BaseElement.extend({
    * there is one position and nothing to disagree about; the helpers that
    * read, write and arrange it live in src/shared/compare.ts.
    */
-  compare: z.enum(['wipe']).optional(),
-  wipe: z.number().min(0).max(1).optional(),
+  ...ComparisonFields,
   /**
    * Crop, expressed exactly as on an image: where the *whole* video sits
    * relative to this element's box, which acts as the visible window.

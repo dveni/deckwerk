@@ -49,16 +49,20 @@ import { COLOR_LIVE_END, COLOR_LIVE_START, colorField, colorForInput } from './c
 import { setCircularMask } from '@shared/mediaMask.js';
 import {
   DEFAULT_WIPE,
+  checkerSize,
+  comparisonLayers,
+  comparisonOfPair,
   syncLengthOf,
-  wipeLayers,
-  wipeOfPair,
   type CompareMedia,
   type SyncLength,
 } from '@shared/compare.js';
 import {
   SYNC_LENGTH_CHOICES,
+  arrangeCheckerboard,
   arrangeWipe,
+  changeCompareMode,
   clearWipe,
+  setCheckerOptions,
   setSyncLength,
   setWipe,
 } from './compareEdits.js';
@@ -1891,7 +1895,7 @@ export class Inspector {
       playback.content.appendChild(sync);
       // A wipe offers the same choice in its own section, below.
       const elements = this.store.slide?.elements ?? [];
-      if (shared && groups[0] && !wipeOfPair(elements, media.map((element) => element.id))) {
+      if (shared && groups[0] && !comparisonOfPair(elements, media.map((element) => element.id))) {
         playback.content.appendChild(this.syncLengthField(groups[0]));
       }
       wrap.appendChild(playback.section);
@@ -1975,7 +1979,7 @@ export class Inspector {
    * already are one, the wipe's own controls.
    */
   private wipeArrangeSection(media: CompareMedia[]): HTMLElement {
-    const layers = wipeOfPair(this.store.slide?.elements ?? [], media.map((element) => element.id));
+    const layers = comparisonOfPair(this.store.slide?.elements ?? [], media.map((element) => element.id));
     if (layers) return this.wipeSection(layers.top);
     const section = optionSection('Compare', 'media-compare-options', 'before / after');
     const arrange = button('Arrange as wipe', () => {
@@ -1985,12 +1989,15 @@ export class Inspector {
       ? 'Stack both videos in one box, playing in sync, split by a divider the presenter can drag'
       : 'Stack both pictures in one box, split by a divider the presenter can drag';
     section.content.appendChild(arrange);
+    section.content.appendChild(button('Arrange as checkerboard', () => {
+      arrangeCheckerboard(this.store, [media[0].id, media[1].id]);
+    }, 'panel-action'));
     return section.section;
   }
 
   /** The wipe this picture is a layer of, top or beneath, if any. */
   private wipeControls(el: CompareMedia): HTMLElement | null {
-    const layers = wipeLayers(this.store.slide?.elements ?? [], el);
+    const layers = comparisonLayers(this.store.slide?.elements ?? [], el);
     return layers ? this.wipeSection(layers.top) : null;
   }
 
@@ -2013,8 +2020,14 @@ export class Inspector {
   }
 
   private wipeSection(top: CompareMedia): HTMLElement {
-    const section = optionSection('Wipe', 'media-compare-options', 'before / after');
-    section.content.appendChild(opacityField(
+    const board = top.compare === 'checkerboard';
+    const section = optionSection(board ? 'Checkerboard' : 'Wipe', 'media-compare-options', 'before / after');
+    if (board) {
+      section.content.appendChild(numberField('Tile size', checkerSize(top.checkerSize),
+        (size) => setCheckerOptions(this.store, top.id, { size }), { unit: 'px' }));
+      section.content.appendChild(checkboxField('Invert tiles', top.checkerInvert === true,
+        (invert) => setCheckerOptions(this.store, top.id, { invert })));
+    } else section.content.appendChild(opacityField(
       top.wipe ?? DEFAULT_WIPE,
       () => {
         this.continuousEdit = true;
@@ -2028,11 +2041,13 @@ export class Inspector {
       'Divider',
     ));
     // Two clips: how long the pair runs when one is shorter.
-    const under = wipeLayers(this.store.slide?.elements ?? [], top)?.under;
+    const under = comparisonLayers(this.store.slide?.elements ?? [], top)?.under;
     if (top.type === 'video' && top.syncGroup && under?.type === 'video' && under.syncGroup === top.syncGroup) {
       section.content.appendChild(this.syncLengthField(top.syncGroup));
     }
-    const off = button('Turn off wipe', () => clearWipe(this.store, top.id), 'panel-action');
+    section.content.appendChild(button(board ? 'Switch to wipe' : 'Switch to checkerboard', () =>
+      changeCompareMode(this.store, top.id, board ? 'wipe' : 'checkerboard'), 'panel-action'));
+    const off = button(board ? 'Turn off checkerboard' : 'Turn off wipe', () => clearWipe(this.store, top.id), 'panel-action');
     off.title = 'Show both layers whole again; they stay stacked in place';
     section.content.appendChild(off);
     return section.section;
@@ -2089,7 +2104,7 @@ export class Inspector {
           }), 'panel-action');
           playback.content.append(note, unsync);
           // A layer of a wipe has the choice in the Wipe section instead.
-          if (partners > 0 && !wipeLayers(this.store.slide?.elements ?? [], el)?.under) {
+          if (partners > 0 && !comparisonLayers(this.store.slide?.elements ?? [], el)?.under) {
             playback.content.appendChild(this.syncLengthField(el.syncGroup));
           }
         }

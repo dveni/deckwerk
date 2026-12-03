@@ -1,9 +1,13 @@
 import type { SlideElement } from '@shared/deck.js';
 import {
   DEFAULT_SYNC_LENGTH,
+  arrangeComparison,
   arrangeAsWipe,
+  checkerSize,
   clampWipe,
   isCompareMedia,
+  setCompareMode,
+  type ComparisonMode,
   type SyncLength,
 } from '@shared/compare.js';
 import type { EditorStore } from './store.js';
@@ -29,6 +33,26 @@ export function arrangeWipe(store: EditorStore, ids: readonly [string, string]):
   onSlide(store, (elements) => { arrangeAsWipe(elements, ids); }, 'Arrange as wipe');
 }
 
+export function arrangeCheckerboard(store: EditorStore, ids: readonly [string, string]): void {
+  onSlide(store, (elements) => { arrangeComparison(elements, ids, 'checkerboard'); }, 'Arrange as checkerboard');
+}
+
+export function changeCompareMode(store: EditorStore, topId: string, mode: ComparisonMode): void {
+  onSlide(store, (elements) => {
+    const top = elements.find((element) => element.id === topId);
+    if (top && isCompareMedia(top) && top.compare) setCompareMode(top, mode);
+  }, 'Change comparison mode');
+}
+
+export function setCheckerOptions(store: EditorStore, topId: string, options: { size?: number; invert?: boolean }): void {
+  onSlide(store, (elements) => {
+    const top = elements.find((element) => element.id === topId);
+    if (!top || !isCompareMedia(top) || top.compare !== 'checkerboard') return;
+    if (options.size !== undefined) top.checkerSize = checkerSize(options.size);
+    if (options.invert !== undefined) top.checkerInvert = options.invert;
+  }, 'Change checkerboard');
+}
+
 /** Move the divider of the wipe whose top layer is `topId`. */
 export function setWipe(store: EditorStore, topId: string, fraction: number): void {
   onSlide(store, (elements) => {
@@ -48,7 +72,9 @@ export function clearWipe(store: EditorStore, topId: string): void {
     if (!top || !isCompareMedia(top)) return;
     delete top.compare;
     delete top.wipe;
-  }, 'Turn off wipe');
+    delete top.checkerSize;
+    delete top.checkerInvert;
+  }, 'Turn off comparison');
 }
 
 /**
