@@ -6,8 +6,9 @@ import { Worker } from 'node:worker_threads';
 import { runAgentCli } from '../src/cli/agentCli.js';
 import { loadDeck } from '../src/main/deckStore.js';
 import { validateDeckIntegrity } from '../src/shared/agent.js';
-import { sameSlideContent } from '../src/shared/htmlSlides.js';
-import type { Deck, Slide } from '../src/shared/deck.js';
+import type { Capability } from '../src/shared/capabilities.js';
+import { sameSlideContent, slideToHtml } from '../src/shared/htmlSlides.js';
+import { parseDeck, type Deck, type Slide } from '../src/shared/deck.js';
 import { electronBinary } from './support/browserSession.js';
 import {
   hostedWorkspace,
@@ -830,6 +831,86 @@ describe.skipIf(!electronBinary)('a hosted session', { timeout: 240_000 }, () =>
   let hosted: HostedWorkspace;
   afterEach(async () => {
     await hosted?.close();
+  });
+
+  it('looks up the running server’s read-only capability catalog through the downloaded bridge helper', async () => {
+    hosted = await hostedWorkspace();
+    const before = await hosted.run('context');
+    expect(typeof before.json?.revision).toBe('string');
+    const transactions = hosted.human.transactions.length;
+
+    const filtered = await hosted.run('capabilities', 'builds', 'video-compare');
+    expect(filtered.code, filtered.stderr).toBe(0);
+    expect(filtered.json?.capabilities.map((recipe: { id: string }) => recipe.id).sort())
+      .toEqual(['builds', 'video-compare']);
+    const direct = await fetch(`${hosted.origin}/api/capabilities?only=builds,video-compare`);
+    expect(direct.ok).toBe(true);
+    expect(filtered.json).toEqual(await direct.json());
+
+    const full = await hosted.run('capabilities');
+    const directFull = await fetch(`${hosted.origin}/api/capabilities`);
+    expect(directFull.ok).toBe(true);
+    expect(full.code, full.stderr).toBe(0);
+    expect(full.json).toEqual(await directFull.json());
+    expect(full.json?.capabilities.length).toBeGreaterThan(2);
+
+    const unknown = await hosted.run('capabilities', 'not-a-deckwerk-capability');
+    expect(unknown.code, unknown.stderr).toBe(0);
+    expect(unknown.json?.capabilities).toEqual([]);
+    expect((await hosted.run('help')).stdout).toContain('capabilities [ids...]');
+    expect((await hosted.run('docs')).stdout).toContain('./deck capabilities');
+    expect((await hosted.run('context')).json?.revision).toBe(before.json?.revision);
+    expect(hosted.human.transactions).toHaveLength(transactions);
+  });
+
+  it('authors, exports and reapplies native animation and comparison recipes through the downloaded helper', async () => {
+    hosted = await hostedWorkspace();
+    const ids = ['motion-paths', 'group-fade', 'directional-wipe', 'paragraph-milestones', 'video-timeline',
+      'timed-navigation', 'checkerboard', 'wipe-slider'];
+    const report = await hosted.run('capabilities', ...ids);
+    expect(report.code, report.stderr).toBe(0);
+    const recipes = report.json?.capabilities as Capability[];
+    expect(recipes.map(({ id }) => id).sort()).toEqual([...ids].sort());
+    const example = parseDeck({
+      version: 1,
+      slides: recipes.map(({ id, elements, timeline, slide }) => ({ id, elements, timeline, ...slide })),
+    });
+    expect(validateDeckIntegrity(example)).toEqual([]);
+    const before = await hosted.deck();
+    const html = withSections(await newPage(hosted, 'unused'), example.slides.map((slide) =>
+      slideToHtml(slide, example.canvas)
+        .replace(/ data-slide-id="[^"]+"/, '')
+        .replaceAll('assets/testclip.mp4', 'assets/clip.mp4')
+        .replaceAll('assets/swatch.png', 'assets/pic.png'))); // Use the hosted fixture's own assets.
+
+    await hosted.write('recipes.html', html);
+    const { changes } = landed(await apply(hosted, 'recipes.html'), hosted);
+    expect(changes.inserted).toHaveLength(ids.length);
+    expect(changes.replaced).toEqual([]);
+    expect(changes.deleted).toEqual([]);
+    const saved = await hosted.deck();
+    const timeline = (slide: Slide) => slide.timeline.map(({ action, trigger }) => ({ action, trigger }));
+    example.slides.forEach((slide, i) => {
+      const imported = slideById(saved, changes.inserted[i]);
+      expect(imported.elements.map(({ id }) => id).sort()).toEqual(slide.elements.map(({ id }) => id).sort());
+      expect(timeline(imported), slide.id).toEqual(timeline(slide));
+      expect(imported.autoAdvanceMs).toBe(slide.autoAdvanceMs);
+      expect(imported.clickAdvance).toBe(slide.clickAdvance);
+    });
+    const videoSlide = changes.inserted[example.slides.findIndex(({ id }) => id === 'video-timeline')];
+    expect(slideById(saved, videoSlide).elements.find(({ type }) => type === 'video')).toMatchObject({
+      src: 'assets/clip.mp4', autoplay: false, loop: false,
+    });
+    const topOf = (recipe: string) => slideById(saved, changes.inserted[example.slides.findIndex(({ id }) => id === recipe)])
+      .elements.find(({ id }) => id === `cap-${recipe}-top`);
+    expect(topOf('checkerboard')).toMatchObject({ compare: 'checkerboard', checkerSize: 56, checkerInvert: false });
+    expect(topOf('wipe-slider')).toMatchObject({ compare: 'wipe', wipe: 0.35, wipeSlider: true });
+    expect(saved.slides.filter((slide) => !changes.inserted.includes(slide.id))).toEqual(before.slides);
+
+    const exported = await exportPage(hosted, changes.inserted.join(','));
+    await hosted.write('recipes.html', exported);
+    expect(landed(await apply(hosted, 'recipes.html'), hosted).applied).toBe(false);
+    expect(await hosted.deck()).toEqual(saved);
   });
 
   it('syncs a watched save with no apply, stamps it, and an untouched save lands nothing in History', async () => {
