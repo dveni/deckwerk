@@ -2,6 +2,7 @@ import { copyFile, mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { capabilities } from '../src/shared/capabilities.js';
 import { type Deck, parseDeck } from '../src/shared/deck.js';
+import { slideToHtml } from '../src/shared/htmlSlides.js';
 
 /**
  * Build the agent reference deck from the capability cookbook:
@@ -63,6 +64,13 @@ for (const asset of ASSETS) {
 await writeFile(join(OUT, 'deck.json'), `${JSON.stringify(deck, null, 2)}\n`, 'utf8');
 await writeFile(join(OUT, 'theme.css'), THEME, 'utf8');
 await writeHtml(deck);
+await mkdir(join(OUT, 'authoring'), { recursive: true });
+for (const slide of deck.slides) {
+  // A static player render does not carry timelines or slide navigation
+  // attributes. Omit the slide ID so this can go into an add-only page.
+  const section = slideToHtml(slide, deck.canvas).replace(/ data-slide-id="[^"]+"/, '');
+  await writeFile(join(OUT, 'authoring', `${slide.id}.html`), section, 'utf8');
+}
 console.log(`built ${deck.slides.length}-slide reference deck -> ${OUT}`);
 
 /**

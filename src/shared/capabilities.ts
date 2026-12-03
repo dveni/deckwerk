@@ -1,4 +1,4 @@
-import type { SlideElement, TimelineEntry } from './deck.js';
+import type { Slide, SlideElement, TimelineEntry } from './deck.js';
 import { MORPH_NAME } from './featureNames.js';
 
 /**
@@ -27,11 +27,7 @@ export interface Capability {
   elements: SlideElement[];
   timeline?: TimelineEntry[];
   /** Slide-level fields the feature needs, e.g. a background or Morph. */
-  slide?: {
-    background?: { color: string | null; image: string | null };
-    morphFromPrevious?: boolean;
-    morphDuration?: number;
-  };
+  slide?: Partial<Pick<Slide, 'background' | 'morphFromPrevious' | 'morphDuration' | 'autoAdvanceMs' | 'clickAdvance'>>;
 }
 
 const text = (
@@ -46,6 +42,14 @@ const text = (
 
 const CAPTION = { x: 160, y: 900, w: 1600, h: 90 };
 const TITLE = { x: 160, y: 90, w: 1600, h: 150 };
+
+const panel = (
+  id: string, x: number, y: number, w: number, h: number, fill: string, z = 2, rot = 0,
+): SlideElement => ({
+  id, type: 'shape', x, y, w, h, rot, z, opacity: 1, class: [], style: {},
+  shape: 'rect', fill, stroke: null, strokeWidth: 0, radius: 16,
+  path: null, pathSize: null, arrowStart: false, arrowEnd: false,
+});
 
 export function capabilities(): Capability[] {
   return [
@@ -385,13 +389,13 @@ export function capabilities(): Capability[] {
       what: 'Timeline builds: reveal objects on click or after the previous step.',
       when: 'Walking an audience through a slide one point at a time.',
       notes: [
-        'An entry is a trigger (click / afterPrev / withPrev / mediaEnd) plus an action.',
+        'An entry is a trigger (click / afterPrev / withPrev / mediaEnd / objectClick) plus an action.',
         'Every timeline entry must target an element id on the same slide.',
         'Objects with no build are visible from the start.',
         "An appear with value: 'byParagraph' on a text element reveals it one paragraph (or list item) at a time, in document order — one click each, or a cascade when triggered afterPrev/withPrev.",
         'withPrev fires together with the step before it; afterPrev fires on its own after that step, with an optional delay in ms.',
         'An appear or disappear with value: \'dissolve\' fades the element in or out; an appear with value: \'pop\' grows it in from smaller, overshoots a little and settles (default 500 ms; action.popFrom is the starting size, default 0.6, and action.popPeak the overshoot, default 1.06; in authoring HTML data-build-pop-from / data-build-pop-peak); an appear with value: \'draw\' on a shape is Line Draw: a line, an arrow or an open path grows from its start with its caps riding the tip, and a box, ellipse or closed path is traced along its outline (a path one run after another; a shape with no stroke in a hairline of its fill colour) and its fill fades in once the outline is complete. action.duration is the time in ms (defaults 1000 and 600), and an afterPrev build waits for an animated one before it to finish. In authoring HTML: data-build="click" data-build-effect="dissolve" data-build-duration="800". Animations play when a step is reached by advancing (including builds that run on arriving at a slide); jumping to a step shows its finished state.',
-        "The other actions are disappear, play/pause (media), seek (value: seconds) and addClass/removeClass (value: the class name) — the last two are the hook for anything theme.css can animate.",
+        'For more native options see motion-paths, group-fade, directional-wipe, paragraph-milestones, video-timeline and timed-navigation. addClass/removeClass (value: the class name) are the hook for anything theme.css can animate.',
         'In authoring HTML, data-build states an object\'s first appearance, and builds run in document order. data-build-order="2" on an object makes its appearance the second step whatever the paint order (1 is first).',
         'When the attributes cannot say a slide\'s whole timeline — a disappear, a media step, a by-paragraph reveal, a second build of one object, builds in another order than paint order — an exported <section> also carries <script type="application/deckwerk-timeline">[…]</script>: the timeline as deck.json holds it, one entry per line, naming objects by data-element-id. It is the order of the steps and every step the attributes cannot state; what an attribute states wins. Move an entry to move that step; add or delete entries to add or remove steps. A section copied to another deck keeps the block and so its whole timeline (objects whose ids are taken there are renamed and their steps follow them).',
         "type: 'pulse' briefly enlarges any object about its own centre (scale, default 1.6; duration, default 800 ms), holds it there for a beat and settles back without moving anything, and with value: 'lift' (whole objects only; a term pulse ignores it) it also casts a drop shadow and rises over its neighbours while it is up; type: 'terms' steps through an equation's marked terms — see equation-builds. In authoring HTML: data-pulse=\"click\" data-pulse-scale=\"1.6\" (data-pulse-lift=\"true\" for the lift). Keynote's other two Actions sit beside it: type: 'jiggle' wobbles the object side to side about its centre, each swing smaller (duration, default 700 ms), and type: 'pop' is a smooth bump: it eases up to its size and back down, symmetric and never below its own size (scale, default 1.3; duration, default 700 ms); in HTML data-jiggle=\"click\" and data-pop=\"click\" data-pop-scale=\"1.3\". Like a pulse, both end exactly where they began. action.damping (0 to 1; data-pulse-damping, data-pop-damping, data-jiggle-damping) sets how softly each moves: on a pulse or a pop 0 is a sharp snap out of rest and back into it and 1 a fully smooth ease at both ends, like a critically damped spring (defaults 0.8 and 1); on a jiggle it is how fast the swings die out (default 0.5). All three move about what shows: text about the middle of its words, not of a bigger box (a text box with a fill or border about its box), anything else about its box.",
@@ -430,6 +434,166 @@ export function capabilities(): Capability[] {
           action: { type: 'appear', target: 'cap-build-list', value: 'byParagraph' },
         },
       ],
+    },
+    {
+      id: 'motion-paths',
+      what: 'Move one or more objects along a straight path within a slide, on one timeline clock.',
+      when: 'Move a marker, label or related drawings without duplicating the slide for Morph.',
+      notes: [
+        'Use action.type: "motion" and action.motion: { from: { x, y }, to: { x, y }, accel, decel }. The offsets are canvas pixels from each object’s authored position (positive x right, positive y down), never deltas added to the previous endpoint; chain by using one path’s to as the next path’s from.',
+        'Set action.duration in milliseconds. accel and decel are fractions of the duration (0–1 each, sum at most 1); both default to 0 (linear). A jump to a built step lands at the stored endpoint rather than replaying the animation.',
+        'For synchronized motion, action.targets lists the unique member element IDs, including action.target. Each member uses the same offsets and clock without changing its own rotation.',
+        'In authoring HTML, put the timeline entries in a <script type="application/deckwerk-timeline"> JSON array inside the section. Use matching data-element-id values; motion alone does not need a data-build attribute.',
+      ],
+      elements: [
+        text('cap-motion-title', 'Synchronized motion', TITLE, { class: ['role-title'] }),
+        panel('cap-motion-a', 260, 480, 200, 120, '#2563eb'),
+        panel('cap-motion-b', 500, 480, 200, 120, '#ea580c'),
+        text('cap-motion-caption', 'Advance to move both blocks together along the same diagonal.', CAPTION, { class: ['role-caption'] }),
+      ],
+      timeline: [{
+        id: 'cap-motion-move', trigger: { on: 'click', ref: null, delay: 0 },
+        action: {
+          type: 'motion', target: 'cap-motion-a', targets: ['cap-motion-a', 'cap-motion-b'], value: null, duration: 1200,
+          motion: { from: { x: 0, y: 0 }, to: { x: 680, y: -140 }, accel: 0.25, decel: 0.25 },
+        },
+      }],
+    },
+    {
+      id: 'group-fade',
+      what: 'Dissolve a set of native objects in as one composited surface.',
+      when: 'Fade in overlapping artwork or labels together, without seeing lower objects through the overlapping parts mid-fade.',
+      notes: [
+        'Use one appear action with value: "dissolve", duration in ms and action.targets containing unique member IDs, including action.target. The player fades the composed group once, not each child’s opacity independently.',
+        'Group members must be siblings contiguous in paint order: put no non-member between their z positions. This is a grouped entrance, not a grouped dissolve out.',
+        'In authoring HTML use the application/deckwerk-timeline JSON block for targets. Put data-build="click" data-build-effect="dissolve" data-build-duration="1000" on the primary target only; give all members stable data-element-id values.',
+      ],
+      elements: [
+        text('cap-group-fade-title', 'Composite group fade', TITLE, { class: ['role-title'] }),
+        panel('cap-group-fade-back', 500, 320, 620, 370, '#2563eb'),
+        panel('cap-group-fade-front', 810, 470, 600, 300, '#ea580c', 3),
+        text('cap-group-fade-caption', 'Advance: the overlap stays solid as both blocks fade in.', CAPTION, { class: ['role-caption'] }),
+      ],
+      timeline: [{
+        id: 'cap-group-fade-in', trigger: { on: 'click', ref: null, delay: 0 },
+        action: {
+          type: 'appear', target: 'cap-group-fade-back', targets: ['cap-group-fade-back', 'cap-group-fade-front'],
+          value: 'dissolve', duration: 1000,
+        },
+      }],
+    },
+    {
+      id: 'directional-wipe',
+      what: 'Reveal an object by sweeping a clip across its own box.',
+      when: 'Reveal something in a chosen direction, including a rotated object. For a draggable media comparison instead, see video-compare.',
+      notes: [
+        'Use an appear action with value: "wipe" and direction: "down" (default), "up", "left" or "right". The direction is local to the object, before rotation: right reveals from its left edge toward its right edge. duration is milliseconds (default 500).',
+        'For several objects revealed together, an optional action.targets includes action.target and the other unique member IDs; each object wipes in its own local coordinates.',
+        'In authoring HTML use data-build="click" data-build-effect="wipe" data-build-duration="900" on the primary target. Use the application/deckwerk-timeline JSON block for direction and any targets; there is no direction attribute.',
+      ],
+      elements: [
+        text('cap-wipe-build-title', 'Directional wipe entrance', TITLE, { class: ['role-title'] }),
+        panel('cap-wipe-build-panel', 530, 390, 860, 250, '#2563eb', 2, -15),
+        text('cap-wipe-build-caption', 'Advance: the reveal follows the rotated block’s long edge.', CAPTION, { class: ['role-caption'] }),
+      ],
+      timeline: [{
+        id: 'cap-wipe-build-in', trigger: { on: 'click', ref: null, delay: 0 },
+        action: { type: 'appear', target: 'cap-wipe-build-panel', value: 'wipe', direction: 'right', duration: 900 },
+      }],
+    },
+    {
+      id: 'paragraph-milestones',
+      what: 'Interleave explicit paragraph reveals with unrelated slide builds.',
+      when: 'Show the first item in a list, then a diagram or callout, then more items from the same text box.',
+      notes: [
+        'Use separate appear entries on the same text element with action.paragraph set to the zero-based index of the last paragraph to reveal. paragraph: 0 reveals the first; paragraph: 2 reveals the first three. A milestone does not hide paragraphs already revealed.',
+        'Place other targets’ entries between milestones in timeline order. Use ordinary value: "byParagraph" without paragraph if you want every paragraph revealed in one uninterrupted sequence instead.',
+        'In authoring HTML keep the list or paragraphs in one text element. Give it data-element="text", data-element-id and data-build="click" for the first appearance; put the explicit milestones and interleaving in its section’s application/deckwerk-timeline JSON block.',
+      ],
+      elements: [
+        text('cap-milestone-title', 'Paragraph milestones', TITLE, { class: ['role-title'] }),
+        text('cap-milestone-list', '<ul><li>Introduce the example</li><li>Describe its shape</li><li>State the takeaway</li></ul>',
+          { x: 160, y: 360, w: 950, h: 350 }, { paragraphSpacing: 24 }),
+        panel('cap-milestone-diagram', 1180, 360, 500, 290, '#2563eb'),
+        text('cap-milestone-caption', 'Advance three times: first item, diagram, then the rest of the list.', CAPTION, { class: ['role-caption'] }),
+      ],
+      timeline: [
+        {
+          id: 'cap-milestone-first', trigger: { on: 'click', ref: null, delay: 0 },
+          action: { type: 'appear', target: 'cap-milestone-list', value: null, paragraph: 0 },
+        },
+        {
+          id: 'cap-milestone-diagram-in', trigger: { on: 'click', ref: null, delay: 0 },
+          action: { type: 'appear', target: 'cap-milestone-diagram', value: null },
+        },
+        {
+          id: 'cap-milestone-rest', trigger: { on: 'click', ref: null, delay: 0 },
+          action: { type: 'appear', target: 'cap-milestone-list', value: null, paragraph: 2 },
+        },
+      ],
+    },
+    {
+      id: 'video-timeline',
+      what: 'Seek, play or pause a video from the timeline, and let the presenter toggle it by clicking the video.',
+      when: 'Cue a clip to a specific moment, keep it playing through unrelated reveals, or pause it without advancing the slide.',
+      notes: [
+        'seek takes a numeric value in source seconds (choose a point within the trim); play and pause target the video and use value: null. The example seeks on a click and plays withPrev, so they share one step. Set autoplay: false to wait for the first play.',
+        'Each seek entry is consumed once as you advance, so unrelated later builds never rewind it. Back or jump reconstructs the matching step. An ended clip stays ended across unrelated builds; an explicit play or a toggle that starts it can replay it.',
+        'Use trigger.on: "objectClick" with trigger.ref set to the clicked element and action.type: "togglePause" targeting the video. That click does not advance the timeline. The override survives unrelated builds and is cleared on a jump/reset or an explicit timeline play/pause.',
+        'In authoring HTML use a video with data-element-id and data-autoplay="false" and put the media commands in application/deckwerk-timeline JSON. The reference deck supplies assets/testclip.mp4; in your deck, use the path returned by asset import.',
+      ],
+      elements: [
+        text('cap-vtimeline-title', 'Video timeline commands', TITLE, { class: ['role-title'] }),
+        {
+          id: 'cap-vtimeline-video', type: 'video', x: 160, y: 280, w: 950, h: 534, rot: 0, z: 2,
+          opacity: 1, class: [], style: {}, src: 'assets/testclip.mp4', fit: 'contain',
+          autoplay: false, loop: false, muted: true, controls: false, start: 0, end: null, poster: null, sourceBox: null,
+        },
+        text('cap-vtimeline-reveal', 'This reveal does not seek again.', { x: 1170, y: 460, w: 580, h: 180 }),
+        text('cap-vtimeline-caption', 'Advance to seek and play, reveal the label, then pause. Click the clip itself to toggle.', CAPTION, { class: ['role-caption'] }),
+      ],
+      timeline: [
+        {
+          id: 'cap-vtimeline-seek', trigger: { on: 'click', ref: null, delay: 0 },
+          action: { type: 'seek', target: 'cap-vtimeline-video', value: 1.5 },
+        },
+        {
+          id: 'cap-vtimeline-play', trigger: { on: 'withPrev', ref: null, delay: 0 },
+          action: { type: 'play', target: 'cap-vtimeline-video', value: null },
+        },
+        {
+          id: 'cap-vtimeline-label-in', trigger: { on: 'click', ref: null, delay: 0 },
+          action: { type: 'appear', target: 'cap-vtimeline-reveal', value: null },
+        },
+        {
+          id: 'cap-vtimeline-pause', trigger: { on: 'click', ref: null, delay: 0 },
+          action: { type: 'pause', target: 'cap-vtimeline-video', value: null },
+        },
+        {
+          id: 'cap-vtimeline-toggle', trigger: { on: 'objectClick', ref: 'cap-vtimeline-video', delay: 0 },
+          action: { type: 'togglePause', target: 'cap-vtimeline-video', value: null },
+        },
+      ],
+    },
+    {
+      id: 'timed-navigation',
+      what: 'Dwell on a slide after its final build, then automatically go to the next slide.',
+      when: 'Give the audience time to read the built slide, optionally preventing an early manual advance.',
+      notes: [
+        'Set the slide’s autoAdvanceMs to an integer number of milliseconds (omit to disable). Dwell starts after the final build settles, not at slide entry if there are still builds to run. Use it in presentation playback: static jumps/previews do not start the dwell timer.',
+        'Set slide.clickAdvance: false to prevent the normal next-step command from leaving the slide, not from running click-triggered builds. Auto-advance still works; omit clickAdvance or set it to true to allow manual advance.',
+        'In authoring HTML, on the <section>: data-auto-advance-ms="2000" data-click-advance="false". The example needs a following slide to demonstrate the transition.',
+      ],
+      slide: { autoAdvanceMs: 2000, clickAdvance: false },
+      elements: [
+        text('cap-dwell-title', 'Timed slide dwell', TITLE, { class: ['role-title'] }),
+        text('cap-dwell-message', 'The dwell timer starts after this fade finishes.', { x: 160, y: 450, w: 1600, h: 220 }),
+        text('cap-dwell-caption', 'Advance once to reveal the text, then wait two seconds after the fade.', CAPTION, { class: ['role-caption'] }),
+      ],
+      timeline: [{
+        id: 'cap-dwell-build', trigger: { on: 'click', ref: null, delay: 0 },
+        action: { type: 'appear', target: 'cap-dwell-message', value: 'dissolve', duration: 650 },
+      }],
     },
     {
       id: 'morph',
