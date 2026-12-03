@@ -45,6 +45,8 @@ app.whenReady().then(async () => {
       // hand back a black PNG of every slide as if it were the deck.
       const failed = await win.webContents.executeJavaScript(PLAYER_FAILURE);
       if (failed !== null) throw new Error(`The slide player did not start: ${failed}`);
+      // Capture authoring defaults, not the presenter's interactive overlay.
+      await win.webContents.insertCSS('.comparison-controls { display: none !important; }');
       // Fonts and layout need a beat to settle; a screenshot taken before
       // them shows a half-painted slide.
       await win.webContents.executeJavaScript('document.fonts.ready.then(() => true)');

@@ -37,6 +37,11 @@ layer only, with optional `data-checker-size` (slide pixels) and
 controls don't change the saved defaults. Don't recreate the overlay as a web
 element unless the comparison needs additional application-specific controls.
 
+For a draggable wipe with a visible, keyboard-accessible position slider, run
+`slide-agent capabilities wipe-slider`. Use the same two-layer arrangement
+with `data-compare="wipe" data-wipe="0.35" data-wipe-slider="true"` on the
+upper layer. The slider moves the divider, not the clips' playback time.
+
 ## Native objects
 
 Use semantic HTML, flexbox/grid, role classes, and normal media tags. Real lists

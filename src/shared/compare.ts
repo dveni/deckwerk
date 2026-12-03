@@ -76,7 +76,8 @@ export function compareDataAttrs(element: CompareMedia): string {
       + (element.checkerInvert === undefined ? '' : ` data-checker-invert="${element.checkerInvert}"`);
   }
   if (element.compare !== 'wipe') return '';
-  return ` data-compare="wipe" data-wipe="${clampWipe(element.wipe ?? DEFAULT_WIPE)}"`;
+  return ` data-compare="wipe" data-wipe="${clampWipe(element.wipe ?? DEFAULT_WIPE)}"`
+    + (element.wipeSlider === undefined ? '' : ` data-wipe-slider="${element.wipeSlider}"`);
 }
 
 /**
@@ -87,7 +88,7 @@ export function compareDataAttrs(element: CompareMedia): string {
  */
 export function compareFromDataset(
   dataset: Record<string, string | undefined>,
-): Pick<CompareMedia, 'compare' | 'wipe' | 'checkerSize' | 'checkerInvert'> {
+): Pick<CompareMedia, 'compare' | 'wipe' | 'wipeSlider' | 'checkerSize' | 'checkerInvert'> {
   if (dataset.compare === 'checkerboard') {
     const size = dataset.checkerSize?.trim();
     const phase = dataset.checkerInvert;
@@ -101,7 +102,11 @@ export function compareFromDataset(
   const raw = (dataset.wipe ?? '').trim();
   const percent = /^([+-]?[\d.]+)\s*%$/.exec(raw);
   const value = percent ? Number(percent[1]) / 100 : raw === '' ? DEFAULT_WIPE : Number(raw);
-  return { compare: 'wipe', wipe: clampWipe(value) };
+  const slider = dataset.wipeSlider;
+  return {
+    compare: 'wipe', wipe: clampWipe(value),
+    ...(slider === 'true' || slider === 'false' ? { wipeSlider: slider === 'true' } : {}),
+  };
 }
 
 /**
@@ -231,6 +236,7 @@ export function setCompareMode(element: CompareMedia, mode: ComparisonMode): voi
     delete element.checkerInvert;
   } else {
     delete element.wipe;
+    delete element.wipeSlider;
   }
 }
 
@@ -271,6 +277,7 @@ export function arrangeComparison(elements: SlideElement[], ids: readonly [strin
   setCompareMode(before, mode);
   delete after.compare;
   delete after.wipe;
+  delete after.wipeSlider;
   delete after.checkerSize;
   delete after.checkerInvert;
   return true;

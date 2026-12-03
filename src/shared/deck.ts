@@ -222,6 +222,7 @@ export const NEW_MEDIA_FIT = 'contain' as const;
 const ComparisonFields = {
   compare: z.enum(['wipe', 'checkerboard']).optional(),
   wipe: z.number().min(0).max(1).optional(),
+  wipeSlider: z.boolean().optional(),
   checkerSize: z.number().int().min(8).max(512).optional(),
   checkerInvert: z.boolean().optional(),
 };

@@ -61,6 +61,13 @@ export function setWipe(store: EditorStore, topId: string, fraction: number): vo
   }, 'Move wipe divider');
 }
 
+export function setWipeSlider(store: EditorStore, topId: string, enabled: boolean): void {
+  onSlide(store, (elements) => {
+    const top = elements.find((element) => element.id === topId);
+    if (top && isCompareMedia(top) && top.compare === 'wipe') top.wipeSlider = enabled;
+  }, 'Show wipe slider while presenting');
+}
+
 /**
  * Turn a wipe back into two plain layers. They stay stacked where they are:
  * moving the lower one out is an ordinary drag, and guessing where it used to
@@ -72,6 +79,7 @@ export function clearWipe(store: EditorStore, topId: string): void {
     if (!top || !isCompareMedia(top)) return;
     delete top.compare;
     delete top.wipe;
+    delete top.wipeSlider;
     delete top.checkerSize;
     delete top.checkerInvert;
   }, 'Turn off comparison');

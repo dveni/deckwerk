@@ -129,6 +129,10 @@
   border-color: #7ac7ff;
 }
 
+@media print {
+  .comparison-controls { display: none; }
+}
+
 /* --- sync group scrubber --------------------------------------------------- */
 .sync-scrubber {
   position: absolute;

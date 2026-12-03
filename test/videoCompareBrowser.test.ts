@@ -95,8 +95,10 @@ describe.skipIf(!electronBinary || !ffmpeg)('presenting a synced wipe', () => {
 
     const deck = emptyDeck('Video compare');
     const first = deck.slides[0];
-    first.elements.push(video('sim', 2), video('real', 3, { compare: 'wipe', wipe: 0.5 }));
-    deck.slides.push({ ...structuredClone(first), id: 'after', elements: [], timeline: [] });
+    first.elements.push(video('sim', 2), video('real', 3, { compare: 'wipe', wipe: 0.5, wipeSlider: true }));
+    deck.slides.push({ ...structuredClone(first), id: 'after', elements: [
+      video('checker-under', 2), video('checker-top', 3, { compare: 'checkerboard', checkerSize: 40 }),
+    ], timeline: [] });
     await saveDeck(deckDir, deck);
     await writeFile(join(deckDir, 'theme.css'), '.slide { background: #ffffff; }\n', 'utf8');
 
@@ -225,11 +227,35 @@ describe.skipIf(!electronBinary || !ffmpeg)('presenting a synced wipe', () => {
       `window.store.get().deck.slides[0].elements.find((el) => el.id === 'real').wipe`,
     )).toBe(0.5);
 
+    const sliderSelector = 'input[aria-label="Wipe divider position"]';
+    expect(Number(await editor!.evaluate<string>(`${PRESENT_DOC}.querySelector(${JSON.stringify(sliderSelector)}).value`)))
+      .toBeCloseTo(25, -1);
+    const sliderAt = await pointIn(sliderSelector, 0.76, 0.5);
+    await editor!.clickAt(sliderAt.x, sliderAt.y);
+    await eventually(read, 'the visible wipe slider did not move the divider',
+      (value) => Number.parseFloat(value?.divider ?? '') > 65);
+    expect(await editor!.evaluate<string | null>(shownSlide)).toBe(first.id);
+
     // Soundness: away from the controls, a click still advances the deck.
     const corner = await pointIn('.stage > [data-slide-id]', 0.05, 0.05);
     await editor!.clickAt(corner.x, corner.y);
     await eventually(async () => editor!.evaluate<string | null>(shownSlide),
       'a plain click on the slide never advanced it', (id) => id === 'after');
+    const checker = `(() => {
+      const doc = ${PRESENT_DOC};
+      const video = doc?.querySelector('[data-element-id="checker-top"] video');
+      if (!video) return null;
+      const styles = doc.defaultView.getComputedStyle(video);
+      return [styles.maskImage, styles.maskSize];
+    })()`;
+    const initialMask = await eventually(() => editor!.evaluate<string[] | null>(checker),
+      'the live browser did not paint the checkerboard', (mask) => mask?.[0]?.includes('conic-gradient') === true);
+    expect(initialMask?.[1]).toBe('80px 80px');
+    const invert = await pointIn('button[aria-label="Invert checkerboard"]', 0.5, 0.5);
+    await editor!.clickAt(invert.x, invert.y);
+    await eventually(() => editor!.evaluate<string[] | null>(checker), 'invert did not swap the checkerboard mask',
+      (mask) => Boolean(mask && mask[0] !== initialMask?.[0]));
+    expect(await editor!.evaluate<string | null>(shownSlide)).toBe('after');
   }, 120_000);
 });
 

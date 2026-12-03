@@ -237,6 +237,37 @@ describe('native checkerboard comparison', () => {
   });
 });
 
+describe('native presentation wipe slider', () => {
+  it('round-trips the opt-in and moves the same divider without advancing or editing the slide', () => {
+    const top = elementFromNode(measured({
+      tag: 'img', attrs: { src: 'assets/a.png' },
+      dataset: { compare: 'wipe', wipe: '30%', wipeSlider: 'true' },
+    }), 'top', 2) as Image;
+    expect(top).toMatchObject({ compare: 'wipe', wipe: 0.3, wipeSlider: true });
+    const deck = emptyDeck('compare');
+    const parsed = parseDeck({ ...deck, slides: [{ ...deck.slides[0], elements: [image(), top] }] });
+    expect(slideToHtml(parsed.slides[0], parsed.canvas)).toContain('data-wipe-slider="true"');
+    const root = document.createElement('div');
+    const node = renderElement(top, { resolveSrc: (src) => src });
+    root.append(node);
+    expect(node.querySelector('input')).toBeNull();
+    let bubbled = 0;
+    root.addEventListener('keydown', () => { bubbled++; });
+    const stop = mountWipeDrag(root);
+    const range = node.querySelector<HTMLInputElement>('input[aria-label="Wipe divider position"]')!;
+    expect(range.value).toBe('30');
+    range.value = '75';
+    range.dispatchEvent(new Event('input', { bubbles: true }));
+    range.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+    expect(node.querySelector<HTMLElement>('.wipe-divider')?.style.left).toBe('75%');
+    expect(node.querySelector('img')?.style.clipPath).toBe('inset(0 25% 0 0)');
+    expect(bubbled).toBe(0);
+    expect(top.wipe).toBe(0.3);
+    stop();
+    expect(node.querySelector('input')).toBeNull();
+  });
+});
+
 describe('the group scrubber’s arithmetic', () => {
   it('spans the members’ combined box', () => {
     expect(unionBox([{ x: 100, y: 200, w: 300, h: 100 }, { x: 500, y: 150, w: 200, h: 100 }]))

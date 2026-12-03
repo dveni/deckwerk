@@ -35,8 +35,9 @@ export function syncWipe(
 ): void {
   const fraction = wipeOf(el);
   let divider = node.querySelector<HTMLElement>(`:scope > .${DIVIDER_CLASS}`);
+  if (fraction !== null && el.wipeSlider === true) node.dataset.wipeSlider = 'true';
+  else delete node.dataset.wipeSlider;
   const board = el.compare === 'checkerboard';
-  node.classList.toggle('compare-checkerboard', board);
   if (board) {
     node.dataset.checkerSize = String(checkerSize(el.checkerSize));
     node.dataset.checkerInvert = String(el.checkerInvert === true);
@@ -115,7 +116,8 @@ function rangeControl(bar: HTMLElement, labelText: string, description: string,
 }
 
 function mountCheckerboards(root: HTMLElement): Array<() => void> {
-  return [...root.querySelectorAll<HTMLElement>('.element.compare-checkerboard')].map((node) => {
+  // The player rewrites the element's class list as timeline steps apply.
+  return [...root.querySelectorAll<HTMLElement>('.element[data-checker-size][data-checker-invert]')].map((node) => {
     const bar = createControls(node, 'checkerboard-controls');
     const startingSize = checkerSize(Number(node.dataset.checkerSize));
     let inverted = node.dataset.checkerInvert === 'true';
@@ -150,6 +152,8 @@ export function placeWipe(
   if (body) body.style.clipPath = wipeClipPath(at);
   const divider = node.querySelector<HTMLElement>(`:scope > .${DIVIDER_CLASS}`);
   if (divider) divider.style.left = `${Math.round(at * 10000) / 100}%`;
+  const range = node.querySelector<HTMLInputElement>(':scope > .wipe-slider-controls input');
+  if (range) range.value = String(Math.round(at * 100));
 }
 
 /**
@@ -182,6 +186,13 @@ export function mountWipeDrag(root: HTMLElement): () => void {
   const teardowns = mountCheckerboards(root);
   for (const divider of root.querySelectorAll<HTMLElement>(`.element > .${DIVIDER_CLASS}`)) {
     const node = divider.parentElement!;
+    if (node.dataset.wipeSlider === 'true') {
+      const bar = createControls(node, 'wipe-slider-controls');
+      const range = rangeControl(bar, 'Wipe', 'Wipe divider position', 0, 100,
+        Math.round(Number.parseFloat(divider.style.left)));
+      range.addEventListener('input', () => placeWipe(node, range.valueAsNumber / 100));
+      teardowns.push(() => bar.remove());
+    }
     divider.classList.add('wipe-live');
     let dragging: number | null = null;
     const onDown = (event: PointerEvent): void => {

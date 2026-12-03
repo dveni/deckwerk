@@ -65,6 +65,7 @@ import {
   setCheckerOptions,
   setSyncLength,
   setWipe,
+  setWipeSlider,
 } from './compareEdits.js';
 import {
   hasTextBox,
@@ -2027,19 +2028,23 @@ export class Inspector {
         (size) => setCheckerOptions(this.store, top.id, { size }), { unit: 'px' }));
       section.content.appendChild(checkboxField('Invert tiles', top.checkerInvert === true,
         (invert) => setCheckerOptions(this.store, top.id, { invert })));
-    } else section.content.appendChild(opacityField(
-      top.wipe ?? DEFAULT_WIPE,
-      () => {
-        this.continuousEdit = true;
-        this.store.beginTransaction('Move wipe divider');
-      },
-      (value) => setWipe(this.store, top.id, value),
-      () => {
-        this.store.endTransaction();
-        this.continuousEdit = false;
-      },
-      'Divider',
-    ));
+    } else {
+      section.content.appendChild(opacityField(
+        top.wipe ?? DEFAULT_WIPE,
+        () => {
+          this.continuousEdit = true;
+          this.store.beginTransaction('Move wipe divider');
+        },
+        (value) => setWipe(this.store, top.id, value),
+        () => {
+          this.store.endTransaction();
+          this.continuousEdit = false;
+        },
+        'Divider',
+      ));
+      section.content.appendChild(checkboxField('Show slider while presenting', top.wipeSlider === true,
+        (enabled) => setWipeSlider(this.store, top.id, enabled)));
+    }
     // Two clips: how long the pair runs when one is shorter.
     const under = comparisonLayers(this.store.slide?.elements ?? [], top)?.under;
     if (top.type === 'video' && top.syncGroup && under?.type === 'video' && under.syncGroup === top.syncGroup) {

@@ -378,6 +378,30 @@ export function capabilities(): Capability[] {
       ],
     },
     {
+      id: 'wipe-slider',
+      what: 'A native presentation slider for the before/after wipe divider.',
+      when: 'Compare aligned media with a visible, keyboard-accessible slider as well as direct dragging.',
+      notes: [
+        'In Props → Wipe, choose Show slider while presenting. For authored HTML use data-compare="wipe" data-wipe="0.35" data-wipe-slider="true" on the upper of two overlapping images or videos.',
+        'The slider and divider handle move the same split. This slider selects position across the picture, not the video playback time; the sync-group scrubber is separate.',
+        'Adjustments during the presentation do not alter the saved divider. Thumbnails and print use the saved divider without the slider.',
+      ],
+      elements: [
+        text('cap-wipe-slider-title', 'Aligned media · wipe slider', TITLE, { class: ['role-title'] }),
+        {
+          id: 'cap-wipe-slider-under', type: 'image', x: 320, y: 240, w: 1280, h: 620,
+          rot: 0, z: 1, opacity: 1, class: [], style: {}, src: 'assets/swatch.png',
+          fit: 'cover', sourceBox: null, alt: 'Colour source',
+        },
+        {
+          id: 'cap-wipe-slider-top', type: 'image', x: 320, y: 240, w: 1280, h: 620,
+          rot: 0, z: 2, opacity: 1, class: [], style: {}, src: 'assets/swatch.png',
+          fit: 'cover', sourceBox: null, alt: 'Greyscale source', effects: [{ type: 'grayscale', amount: 1 }],
+          compare: 'wipe', wipe: 0.35, wipeSlider: true,
+        },
+      ],
+    },
+    {
       id: 'flip',
       what: 'Any object mirrored left to right or top to bottom, as Keynote\'s Flip does it.',
       when: 'A pointer or a photo that should face the other way, without redrawing or re-exporting it.',
