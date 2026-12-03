@@ -5,7 +5,7 @@ export interface BridgeOperatorOptions {
   key: string;
   host: string;
   port: number;
-  /** Exact browser-facing origin. Defaults to the bound URL for loopback only. */
+  /** Exact browser-facing origin. HTTPS requires a local TLS proxy that overwrites X-Forwarded-Proto. */
   origin?: string;
 }
 
@@ -59,11 +59,20 @@ export function bridgeOperatorListener(options: BridgeOperatorOptions, findTarge
     response.setHeader('x-frame-options', 'DENY');
     response.setHeader('content-security-policy', "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'");
     if (!matchesHost(request.headers.host)) return json(response, 421, { error: 'Wrong operator authority.' });
+    // The backend listens only on loopback. The local reverse proxy must
+    // reject/redirect plain HTTP and replace, never append, this header.
+    if (origin?.protocol === 'https:') {
+      if (request.headers['x-forwarded-proto'] !== 'https') {
+        return json(response, 421, { error: 'The bridge operator requires its HTTPS proxy.' });
+      }
+      response.setHeader('strict-transport-security', 'max-age=31536000');
+    }
     // No delegate to the collab request handler, file serving, proxies, or WS.
     if (!request.headers.upgrade && request.method === 'GET') {
       if (request.url === '/') return send(response, 200, 'text/html', OPERATOR_HTML);
       if (request.url === '/operator.css') return send(response, 200, 'text/css', OPERATOR_CSS);
-      if (request.url === '/operator.js') return send(response, 200, 'text/javascript', OPERATOR_JS);
+      if (request.url === '/operator.js') return send(response, 200, 'text/javascript',
+        OPERATOR_JS.replace('__EXPECTED_ORIGIN__', () => JSON.stringify(origin!.origin)));
     }
     if (request.headers.upgrade || request.method !== 'POST' || (request.url !== PREVIEW && request.url !== STOP)) {
       return json(response, 404, { error: 'Not found.' });
@@ -153,11 +162,11 @@ const OPERATOR_HTML = `<!doctype html>
   <main>
     <h1>DeckWerk bridge operator</h1>
     <p>Stopping a bridge stops filesystem sync. It does not delete the saved presentation or its local mirror. Unsaved drafts may not reach DeckWerk.</p>
-    <p id="status" role="status"></p>
-    <form id="unlock" autocomplete="off">
+    <p id="status" role="status">Checking the operator origin…</p>
+    <form id="unlock" autocomplete="off" hidden>
       <label for="key">Bridge operator key</label>
-      <input id="key" type="password" autocomplete="off" required>
-      <div class="actions"><button type="submit">Preview stop</button></div>
+      <input id="key" type="password" autocomplete="off" required disabled>
+      <div class="actions"><button type="submit" disabled>Preview stop</button></div>
     </form>
     <section id="confirmation" hidden aria-labelledby="summary">
       <h2 id="summary"></h2>
@@ -183,11 +192,14 @@ input { box-sizing: border-box; width: 100%; }
 
 const OPERATOR_JS = String.raw`
 'use strict';
+const expectedOrigin = __EXPECTED_ORIGIN__;
+const onOperatorOrigin = () => location.origin === expectedOrigin;
 const ids = [...new Set(location.hash.slice(1).split(','))];
 history.replaceState(null, '', '/');
 const status = document.getElementById('status');
 const form = document.getElementById('unlock');
 const input = document.getElementById('key');
+const preview = form.querySelector('button[type="submit"]');
 const confirmation = document.getElementById('confirmation');
 const targets = document.getElementById('targets');
 const summary = document.getElementById('summary');
@@ -198,6 +210,7 @@ let key = '';
 let snapshot = [];
 
 async function operate(action, ids, key) {
+  if (!onOperatorOrigin()) throw new Error('Wrong bridge operator origin.');
   const result = await fetch('/api/bridges/' + action, {
     method: 'POST', credentials: 'omit', redirect: 'error',
     headers: { 'content-type': 'application/json', 'x-deckwerk-bridge-stop': key },
@@ -219,13 +232,20 @@ function finish(message) {
   status.textContent = message;
   form.hidden = true;
 }
-if (ids.length > 1000 || ids.some(id => !uuid.test(id))) {
+if (!onOperatorOrigin()) {
+  finish('Wrong bridge operator origin. Open the configured operator address before entering a key.');
+} else if (ids.length > 1000 || ids.some(id => !uuid.test(id))) {
   finish('No valid bridge selection. Open this console from the Bridges dashboard.');
+} else {
+  status.textContent = '';
+  input.disabled = false;
+  preview.disabled = false;
+  form.hidden = false;
 }
 
 form.addEventListener('submit', async event => {
   event.preventDefault();
-  if (form.hidden) return;
+  if (!onOperatorOrigin() || form.hidden || input.disabled) return;
   key = input.value;
   input.value = '';
   form.hidden = true;

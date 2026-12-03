@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { spawn } from 'node:child_process';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { request } from 'node:http';
+import { JSDOM } from 'jsdom';
 import WebSocket from 'ws';
 import { startCollabServer } from '../src/server/collabServer.js';
 import { bridgeBundleDir } from './support/agentWorkspace.js';
@@ -214,24 +215,54 @@ it('reserves the operator authority for the operator listener only', async () =>
   const server = await startCollabServer({ rootDir, host: '127.0.0.1', port: 0,
     bridgeOperator: { ...operatorConfig(key), origin } });
   const asset = '/decks/demo/assets/marker.html';
-  const status = (port: number, path: string, host: string, origin?: string) => new Promise<number>((resolve, reject) => {
+  const reach = (port: number, path: string, host: string, origin?: string, proto?: string) =>
+    new Promise<{ status: number; text: string }>((resolve, reject) => {
     const body = origin ? JSON.stringify({ ids: [randomUUID()] }) : undefined;
-    const headers = { host, ...(body ? { origin, 'x-deckwerk-bridge-stop': key,
+    const headers = { host, ...(proto ? { 'x-forwarded-proto': proto } : {}),
+      ...(body ? { origin, 'x-deckwerk-bridge-stop': key,
       'content-type': 'application/json', 'content-length': Buffer.byteLength(body) } : {}) };
     request({ host: '127.0.0.1', port, path, headers, method: body ? 'POST' : 'GET' }, response => {
-      response.resume();
-      resolve(response.statusCode ?? 0);
+      let text = '';
+      response.setEncoding('utf8').on('data', chunk => { text += chunk; })
+        .on('end', () => resolve({ status: response.statusCode ?? 0, text })).on('error', reject);
     }).on('error', reject).end(body);
   });
+  const status = async (...args: Parameters<typeof reach>) => (await reach(...args)).status;
   try {
     expect(server.bridgeOperatorOrigin).toBe(origin);
     expect(await status(server.port, asset, `127.0.0.1:${server.port}`)).toBe(200);
     expect(await status(server.port, asset, 'operator.example.test')).toBe(421);
     expect(await status(server.port, asset, 'OPERATOR.EXAMPLE.TEST:443')).toBe(421);
-    expect(await status(server.bridgeOperatorPort!, '/', 'operator.example.test')).toBe(200);
+    expect(await status(server.bridgeOperatorPort!, '/', 'operator.example.test', undefined, 'https')).toBe(200);
     expect(await status(server.bridgeOperatorPort!, '/', 'editor.example.test')).toBe(421);
-    expect(await status(server.bridgeOperatorPort!, '/api/bridges/preview', 'operator.example.test', origin)).toBe(200);
-    expect(await status(server.bridgeOperatorPort!, '/api/bridges/preview', 'operator.example.test', 'https://editor.example.test')).toBe(403);
+    expect(await status(server.bridgeOperatorPort!, '/api/bridges/preview', 'operator.example.test', origin, 'https')).toBe(200);
+    expect(await status(server.bridgeOperatorPort!, '/api/bridges/preview', 'operator.example.test', 'https://editor.example.test', 'https')).toBe(403);
+    for (const proto of [undefined, 'http', 'https, http']) {
+      expect(await status(server.bridgeOperatorPort!, '/', 'operator.example.test', undefined, proto)).toBe(421);
+      expect(await status(server.bridgeOperatorPort!, '/operator.js', 'operator.example.test', undefined, proto)).toBe(421);
+    }
+    // If the browser is mistakenly served the original files on another
+    // origin, its own guard must still not expose entry or send the key.
+    const page = await reach(server.bridgeOperatorPort!, '/', 'operator.example.test', undefined, 'https');
+    const script = await reach(server.bridgeOperatorPort!, '/operator.js', 'operator.example.test', undefined, 'https');
+    expect(script.status).toBe(200);
+    for (const view of ['http://operator.example.test', 'https://editor.example.test', origin]) {
+      const dom = new JSDOM(page.text, { url: `${view}/#${randomUUID()}`, runScripts: 'outside-only' });
+      try {
+        const fetch = vi.fn(async () => new Response(JSON.stringify({ count: 0, bridges: [] })));
+        dom.window.fetch = fetch;
+        const form = dom.window.document.querySelector<HTMLFormElement>('#unlock')!;
+        const input = dom.window.document.querySelector<HTMLInputElement>('#key')!;
+        expect(form.hidden).toBe(true);
+        expect(input.disabled).toBe(true);
+        dom.window.eval(script.text);
+        expect(form.hidden).toBe(view !== origin);
+        expect(input.disabled).toBe(view !== origin);
+        input.value = key;
+        form.dispatchEvent(new dom.window.SubmitEvent('submit', { cancelable: true }));
+        expect(fetch).toHaveBeenCalledTimes(view === origin ? 1 : 0);
+      } finally { dom.window.close(); }
+    }
     await expect(new Promise<void>((resolve, reject) => {
       const socket = new WebSocket(`ws://127.0.0.1:${server.port}/ws?deck=demo`, { headers: { host: 'operator.example.test' } });
       socket.once('open', () => { socket.terminate(); reject(new Error('Editor accepted an upgrade on the operator authority')); });

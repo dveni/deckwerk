@@ -25,8 +25,10 @@ import { findShippedTutorial } from '../src/main/tutorial.js';
  * For standalone deployments only, DECKWERK_BRIDGE_STOP_KEY_FILE and
  * DECKWERK_BRIDGE_OPERATOR_PORT enable a separate loopback-only listener.
  * For remote operators, set DECKWERK_BRIDGE_OPERATOR_ORIGIN to a dedicated
- * HTTPS origin. Route that entire private origin to the loopback listener,
- * preserving Host; never serve editor, deck, or other content there.
+ * HTTPS origin. Route that entire private HTTPS origin to the loopback
+ * listener, preserving Host and overwriting X-Forwarded-Proto with https.
+ * Reject or redirect HTTP at the proxy, before forwarding any request.
+ * Never serve editor, deck, or other content on the dedicated operator origin.
  * The key file must contain 64 lowercase hex characters.
  *
  * By default every participant can bring their own agent: the browser's
